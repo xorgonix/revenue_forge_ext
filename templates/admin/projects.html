@@ -1,0 +1,85 @@
+{{define "title"}}Revenue Forge — Projects{{end}}
+{{define "body"}}
+<div class="flex items-center justify-between mb-6">
+    <h1 class="text-3xl font-bold">Projects</h1>
+</div>
+
+<div class="card bg-base-100 shadow-sm mb-6">
+    <div class="card-body">
+        <form method="GET" action="/admin/projects" class="flex flex-wrap gap-4 items-end">
+            <div class="form-control">
+                <label class="label">Search</label>
+                <input type="text" name="search" value="{{.Search}}" class="input input-bordered input-sm" placeholder="Name, title, email..." />
+            </div>
+            <div class="form-control">
+                <label class="label">Status</label>
+                <select name="status" class="select select-bordered select-sm">
+                    <option value="">All</option>
+                    <option value="new" {{if eq .StatusFilter "new"}}selected{{end}}>New</option>
+                    <option value="reviewing" {{if eq .StatusFilter "reviewing"}}selected{{end}}>Reviewing</option>
+                    <option value="in_progress" {{if eq .StatusFilter "in_progress"}}selected{{end}}>In Progress</option>
+                    <option value="complete" {{if eq .StatusFilter "complete"}}selected{{end}}>Complete</option>
+                </select>
+            </div>
+            <button type="submit" class="btn btn-sm btn-primary">Filter</button>
+            {{if or .StatusFilter .Search}}
+            <a href="/admin/projects" class="btn btn-sm btn-ghost">Clear</a>
+            {{end}}
+        </form>
+    </div>
+</div>
+
+<div class="card bg-base-100 shadow-sm">
+    <div class="card-body p-0">
+        <div class="overflow-x-auto">
+            <table class="table table-zebra">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Title</th>
+                        <th>Prospect</th>
+                        <th>Status</th>
+                        <th>Urgency</th>
+                        <th>Type</th>
+                        <th>Stages</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{range .Projects}}
+                    <tr>
+                        <td class="text-sm">{{.Created}}</td>
+                        <td class="font-medium">{{.Title}}</td>
+                        <td>{{.ProspectName}}</td>
+                        <td>
+                            <span class="badge badge-sm
+                                {{if eq .Status "new"}}badge-info
+                                {{else if eq .Status "reviewing"}}badge-warning
+                                {{else if eq .Status "in_progress"}}badge-primary
+                                {{else if eq .Status "complete"}}badge-success
+                                {{else}}badge-ghost{{end}}">
+                                {{.Status}}
+                            </span>
+                        </td>
+                        <td>
+                            <span class="badge badge-sm badge-outline">{{.Urgency}}</span>
+                        </td>
+                        <td class="text-sm">{{.AssetType}}</td>
+                        <td>{{.StageProgress}}</td>
+                        <td>
+                            <a href="/admin/projects/{{.Id}}" class="btn btn-sm btn-ghost">Open</a>
+                        </td>
+                    </tr>
+                    {{else}}
+                    <tr>
+                        <td colspan="8" class="text-center py-8 text-base-content/50">
+                            No projects found.
+                        </td>
+                    </tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{{end}}

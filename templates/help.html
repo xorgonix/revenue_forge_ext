@@ -1,0 +1,433 @@
+{{define "title"}}Revenue Forge — Help{{end}}
+{{define "body"}}
+<div class="max-w-4xl mx-auto">
+    <div class="mb-6">
+        <a href="/" class="btn btn-ghost btn-sm">&larr; Back to Home</a>
+        <h1 class="text-3xl font-bold mt-2">Help &amp; Documentation</h1>
+        <p class="text-base-content/60 mt-1">Everything you need to use Revenue Forge effectively.</p>
+    </div>
+
+    <div role="tablist" class="tabs tabs-box mb-6">
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="Getting Started" checked="checked" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">Getting Started</h2>
+
+            <div class="alert alert-info mb-6">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                <span>Revenue Forge has two sides: a <strong>public intake form</strong> for prospects and an <strong>operator admin area</strong> for running AI stages. Prospects can also track their submissions from the <a href="/dashboard" class="link link-primary">dashboard</a>.</span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="card bg-base-200 shadow-sm">
+                    <div class="card-body">
+                        <h3 class="card-title text-lg">1. Set Up Admin Account</h3>
+                        <p class="text-sm text-base-content/70">On first run, create a superuser account:</p>
+                        <div class="mockup-code text-xs"><pre><code>./revenueforge.exe superuser create your@email.com password</code></pre></div>
+                    </div>
+                </div>
+                <div class="card bg-base-200 shadow-sm">
+                    <div class="card-body">
+                        <h3 class="card-title text-lg">2. Start the Server</h3>
+                        <p class="text-sm text-base-content/70">Run the application:</p>
+                        <div class="mockup-code text-xs"><pre><code>./revenueforge.exe serve</code></pre></div>
+                    </div>
+                </div>
+                <div class="card bg-base-200 shadow-sm">
+                    <div class="card-body">
+                        <h3 class="card-title text-lg">3. Share Intake Form</h3>
+                        <p class="text-sm text-base-content/70">Send prospects to <span class="badge badge-primary badge-sm">http://yourhost:8090/intake</span>. No login required for them.</p>
+                    </div>
+                </div>
+                <div class="card bg-base-200 shadow-sm">
+                    <div class="card-body">
+                        <h3 class="card-title text-lg">4. Run AI Stages</h3>
+                        <p class="text-sm text-base-content/70">Log in at <span class="badge badge-secondary badge-sm">/admin/login</span>, open a project, add notes, and run stages.</p>
+                    </div>
+                </div>
+            </div>
+
+            <h3 class="text-xl font-bold mt-8 mb-3">Seed Test Data</h3>
+            <p class="text-sm text-base-content/70 mb-3">Load 6 sample projects to test the workflow without waiting for real submissions:</p>
+            <div class="mockup-code text-xs mb-4"><pre><code>./revenueforge.exe seed</code></pre></div>
+            <div class="flex flex-wrap gap-2">
+                <span class="badge badge-outline">Crucible</span>
+                <span class="badge badge-outline">Write-Right</span>
+                <span class="badge badge-outline">AI Email Responder</span>
+                <span class="badge badge-outline">Book Builder</span>
+                <span class="badge badge-outline">Melodia Speakers</span>
+                <span class="badge badge-outline">Botanical Table Cordials</span>
+            </div>
+        </div>
+
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="Workflow" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">Operator Workflow</h2>
+
+            <ul class="steps steps-vertical mb-6">
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Intake Submitted</div>
+                        <div class="text-sm text-base-content/60">Prospect fills out the public intake form. A project record is created with status <span class="badge badge-info badge-sm">new</span>.</div>
+                    </div>
+                </li>
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Operator Reviews</div>
+                        <div class="text-sm text-base-content/60">Open the project in the admin area. Read the intake data, uploaded files, and prospect answers.</div>
+                    </div>
+                </li>
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Add Operator Notes</div>
+                        <div class="text-sm text-base-content/60">Add general notes, strategic insight, and AI constraints before running any stages. This context improves AI output quality.</div>
+                    </div>
+                </li>
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Run AI Stages</div>
+                        <div class="text-sm text-base-content/60">Run stages one at a time or use <span class="badge badge-primary badge-sm">Run All</span>. Each stage builds on previous outputs.</div>
+                    </div>
+                </li>
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Review &amp; Edit</div>
+                        <div class="text-sm text-base-content/60">Review each stage output. Edit or add notes. Re-run stages if needed.</div>
+                    </div>
+                </li>
+                <li class="step step-success">
+                    <div>
+                        <div class="font-bold">Final Report</div>
+                        <div class="text-sm text-base-content/60">The final synthesis creates an Asset-to-Offer Map. Edit, copy, or download as Markdown.</div>
+                    </div>
+                </li>
+            </ul>
+
+            <div class="alert alert-warning">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
+                <span><strong>Important:</strong> Always add your operator notes and strategic insight BEFORE running AI stages. The AI uses this context to produce better, more relevant output.</span>
+            </div>
+        </div>
+
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="AI Stages" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">AI Stages Explained</h2>
+
+            <p class="text-base-content/70 mb-6">Revenue Forge runs 9 sequential AI stages. Each stage analyzes the prospect data and produces structured output. Earlier stages feed into later ones.</p>
+
+            <div class="space-y-3">
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">1</span> Asset Extraction
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Identifies the real commercial asset from the intake. Separates what the prospect actually has from what they think they have. Highlights hidden assets and weak claims.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Plain-English summary, asset list with format/state/usefulness, hidden assets, weak claims, operator attention points.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">2</span> Commercial Interpretation
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Interprets the asset commercially. Identifies strengths, weaknesses, fastest path to money, and ranks business model fit (productized service, consulting, digital product, course, subscription, SaaS, licensing).</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> What it really is, strengths/weaknesses, fastest path to money, business model ranking with fit scores.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">3</span> Buyer Mapping
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Identifies who might buy. Maps primary buyer (pain, trigger event, where to find them, objections), secondary buyers, bad-fit buyers, and recommends the best first niche.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Primary buyer profile, 2-4 secondary buyers, bad-fit buyers, best first niche recommendation.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">4</span> Revenue Paths
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Generates 3 revenue paths: fast cash, repeatable productized, and long-term scalable. Each includes offer name, buyer, promise, price range, delivery method, time to first sale, difficulty, risks, and why it might work or fail.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> 3 detailed revenue paths with recommendation for best first path.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">5</span> Recommended First Offer
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Chooses one offer to test first. Defines the offer name, buyer, promise, what is included/excluded, beta and full price, delivery process, required inputs, success criteria, and why this is the best first test.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Complete offer specification with pricing and delivery details.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">6</span> Sales Angle
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Turns the offer into sales language. One-sentence pitch, landing page hero/subhead, three main bullets, CTA, who it is for/not for, objection replies, and 5 story-selling post ideas.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Ready-to-use sales copy and content ideas.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">7</span> Pricing &amp; Risk
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Stress-tests the offer. Pricing recommendation (beta, standard, premium, upsell), delivery burden, margin assessment, risks, reasons people might not buy, what must be true, simplifications, and kill criteria.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Pricing tiers, risk analysis, kill criteria.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">8</span> Content &amp; Outreach Plan
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Creates a 30-day test plan. Weekly breakdown, 10 content ideas with hooks/POV/CTA, 5 direct outreach messages, newsletter lead magnet idea, minimum viable funnel, and metrics to track.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Actionable 30-day experiment plan.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-success badge-sm mr-2">9</span> Final Synthesis
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Creates the final customer-facing Asset-to-Offer Map report. Combines all previous stages into a polished, practical document with: Asset Summary, Commercial Interpretation, Buyer Map, Revenue Paths, Recommended Offer, Sales Angle, 30-Day Experiment, Risks &amp; Assumptions, and Next 7 Actions.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Complete Asset-to-Offer Map report.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="Intake Form" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">Intake Form Guide</h2>
+
+            <p class="text-base-content/70 mb-6">The intake form is the public-facing page where prospects submit their asset information. Here is what each section collects and why.</p>
+
+            <div class="overflow-x-auto">
+                <table class="table table-zebra">
+                    <thead>
+                        <tr>
+                            <th>Field</th>
+                            <th>Required</th>
+                            <th>Purpose</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="font-medium">Name</td>
+                            <td><span class="badge badge-success badge-sm">Yes</span></td>
+                            <td class="text-sm">Identifies the prospect</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Email</td>
+                            <td><span class="badge badge-success badge-sm">Yes</span></td>
+                            <td class="text-sm">Contact for follow-up</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Project Title</td>
+                            <td><span class="badge badge-success badge-sm">Yes</span></td>
+                            <td class="text-sm">Short name for the asset (e.g., "Crucible Notes")</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Asset Description</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">What the asset is in plain language</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Asset Type</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Category: course, scripts, code, method, notes, etc. (multi-select)</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Origin</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Where it came from and why it was created</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Possible Buyers</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Who might care about this asset</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Existing Proof</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Evidence the asset is useful (clients, results, feedback)</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Audience / Reach</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Existing audience, list, following, or network</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Blockers</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">What is stopping revenue now</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Previous Attempts</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Past tries at selling or packaging</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Time Available</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Hours per week they can dedicate</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Revenue Model</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Preferred model: consulting, product, course, etc. (multi-select)</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Urgency</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">How quickly they want to act</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">File Uploads</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">PDF, TXT, MD, DOCX, CSV, images, ZIP</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="alert alert-info mt-6">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                <span>The more detail the prospect provides, the better the AI output. Encourage thorough descriptions and real examples of proof.</span>
+            </div>
+        </div>
+
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="Troubleshooting" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">Troubleshooting</h2>
+
+            <div class="space-y-3">
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Port already in use</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">PocketBase defaults to port 8090. If another service uses it:</p>
+                        <div class="mockup-code text-xs mt-2"><pre><code>./revenueforge.exe serve --http=8080</code></pre></div>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">AI call fails or times out</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Check that your AI endpoint is running and reachable. The default endpoint is <code>http://192.168.1.138:1234</code>. To change it, edit the <code>callAI</code> function in <code>cmd/revenueforge/handlers_ai.go</code>.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Collections not created</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Collections are created automatically on first run. If something went wrong, delete the <code>pb_data</code> directory and restart the server. This will reset all data.</p>
+                        <div class="alert alert-warning mt-2"><span>This deletes all existing projects and data.</span></div>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Cannot log in to admin</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Recreate the superuser account:</p>
+                        <div class="mockup-code text-xs mt-2"><pre><code>./revenueforge.exe superuser create your@email.com newpassword</code></pre></div>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Template errors on page load</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Ensure the <code>templates/</code> directory is in the same directory as the binary. Templates are loaded from disk on each request during development.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Stage output is empty or garbled</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">The AI model may not have enough context. Add more detail in the operator notes and strategic insight fields before re-running the stage. Also check that the AI model name matches what your endpoint supports.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">How do I change the AI model?</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Edit the <code>callAI</code> function in <code>cmd/revenueforge/handlers_ai.go</code>. Change the model name in the JSON body:</p>
+                        <div class="mockup-code text-xs mt-2"><pre><code>"model": "your-model-name"</code></pre></div>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">How do I back up my data?</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Copy the <code>pb_data</code> directory. It contains the SQLite database and all uploaded files. You can also use PocketBase's built-in backup feature from the admin dashboard at <code>http://127.0.0.1:8090/_/</code>.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="card bg-base-200 shadow-sm">
+        <div class="card-body">
+            <h2 class="card-title">Quick Reference</h2>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                <div>
+                    <div class="font-bold mb-1">Public URLs</div>
+                    <ul class="list-disc list-inside text-base-content/70 space-y-1">
+                        <li><code>/</code> — Landing page</li>
+                        <li><code>/intake</code> — Intake form</li>
+                        <li><code>/dashboard</code> — Prospect dashboard</li>
+                        <li><code>/dashboard/report/{id}</code> — Report view</li>
+                    </ul>
+                </div>
+                <div>
+                    <div class="font-bold mb-1">Admin URLs</div>
+                    <ul class="list-disc list-inside text-base-content/70 space-y-1">
+                        <li><code>/admin/login</code> — Login</li>
+                        <li><code>/admin/projects</code> — Project list</li>
+                        <li><code>/admin/projects/{id}</code> — Detail</li>
+                        <li><code>/admin/projects/{id}/report</code> — Report</li>
+                    </ul>
+                </div>
+                <div>
+                    <div class="font-bold mb-1">Status Values</div>
+                    <ul class="list-disc list-inside text-base-content/70 space-y-1">
+                        <li><span class="badge badge-info badge-xs">new</span> Just submitted</li>
+                        <li><span class="badge badge-warning badge-xs">reviewing</span> Operator reviewing</li>
+                        <li><span class="badge badge-primary badge-xs">in_progress</span> Running stages</li>
+                        <li><span class="badge badge-success badge-xs">complete</span> Done</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{{end}}

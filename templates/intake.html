@@ -1,0 +1,270 @@
+{{define "title"}}Revenue Forge — Intake{{end}}
+{{define "body"}}
+<div class="max-w-3xl mx-auto">
+    <div class="text-center mb-8">
+        <h1 class="text-4xl font-bold mb-4">What do you have that might be worth turning into revenue?</h1>
+        <p class="text-base-content/70">
+            Send one asset, idea, archive, skill, method, half-built project, or body of knowledge. Revenue Forge will turn it into an Asset-to-Offer Map with buyer options, offer angles, pricing ideas, content ideas, and a 30-day experiment.
+        </p>
+    </div>
+
+    <form method="POST" action="/intake" class="space-y-6">
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Contact</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="form-control">
+                        <label class="label">Name</label>
+                        <input type="text" name="prospect_name" required class="input input-bordered w-full" />
+                    </div>
+                    <div class="form-control">
+                        <label class="label">Email</label>
+                        <input type="email" name="prospect_email" required class="input input-bordered w-full" />
+                    </div>
+                </div>
+                <div class="form-control">
+                    <label class="label">Project / Asset Title</label>
+                    <input type="text" name="project_title" required class="input input-bordered w-full" placeholder="Give your asset a short name" />
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Asset Description</h2>
+                <div class="form-control">
+                    <label class="label">
+                        <span class="label-text">Describe the asset in plain language. What is it? What do you have?</span>
+                        <span class="label-text-alt text-base-content/50">The more detail, the better the AI output</span>
+                    </label>
+                    <textarea name="asset_description" class="textarea textarea-bordered h-32" placeholder="Be as specific as you can. Include format, quantity, topic, audience, and any results you have seen."></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Asset Type</h2>
+                <p class="text-sm text-base-content/50 mb-2">Select all that apply. This helps categorize your asset.</p>
+                <div class="grid grid-cols-2 md:grid-cols-3 gap-2">
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="course" class="checkbox checkbox-sm" />
+                        <span class="label-text">Old course material</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="scripts" class="checkbox checkbox-sm" />
+                        <span class="label-text">Scripts</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="code" class="checkbox checkbox-sm" />
+                        <span class="label-text">Code</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="method" class="checkbox checkbox-sm" />
+                        <span class="label-text">Consulting method</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="notes" class="checkbox checkbox-sm" />
+                        <span class="label-text">Notes</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="newsletter" class="checkbox checkbox-sm" />
+                        <span class="label-text">Newsletter archive</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="deck" class="checkbox checkbox-sm" />
+                        <span class="label-text">Workshop deck</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="spreadsheet" class="checkbox checkbox-sm" />
+                        <span class="label-text">Spreadsheet</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="SOPs" class="checkbox checkbox-sm" />
+                        <span class="label-text">SOPs</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="research" class="checkbox checkbox-sm" />
+                        <span class="label-text">Research</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="idea" class="checkbox checkbox-sm" />
+                        <span class="label-text">Product idea</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="half_built_app" class="checkbox checkbox-sm" />
+                        <span class="label-text">Half-built app</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="expertise" class="checkbox checkbox-sm" />
+                        <span class="label-text">Niche expertise</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="asset_type" value="other" class="checkbox checkbox-sm" />
+                        <span class="label-text">Other</span>
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Origin</h2>
+                <div class="form-control">
+                    <label class="label">
+                        <span class="label-text">Where did this asset come from? Why did you create it originally?</span>
+                        <span class="label-text-alt text-base-content/50">Optional but helpful</span>
+                    </label>
+                    <textarea name="asset_origin" class="textarea textarea-bordered h-24" placeholder="e.g. Created for a client project, built as a side project, accumulated over 10 years of consulting..."></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Possible Buyers</h2>
+                <div class="form-control">
+                    <label class="label">
+                        <span class="label-text">Who do you think might care about this? Who might benefit from it?</span>
+                        <span class="label-text-alt text-base-content/50">Be as specific as you can</span>
+                    </label>
+                    <textarea name="who_might_care" class="textarea textarea-bordered h-24" placeholder="e.g. Freelance designers who struggle with pricing, SaaS founders who need onboarding emails, consultants who want to productize..."></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Existing Proof</h2>
+                <div class="form-control">
+                    <label class="label">
+                        <span class="label-text">Do you have proof this is useful?</span>
+                        <span class="label-text-alt text-base-content/50">Optional but strengthens your map</span>
+                    </label>
+                    <textarea name="existing_proof" class="textarea textarea-bordered h-24" placeholder="Examples: clients helped, money made, audience feedback, personal results, repeated questions, past demand, working prototype, testimonials..."></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Audience / Reach</h2>
+                <div class="form-control">
+                    <label class="label">
+                        <span class="label-text">Do you currently have an audience, email list, client list, social following, community, business network, or professional contacts who might care?</span>
+                        <span class="label-text-alt text-base-content/50">Optional</span>
+                    </label>
+                    <textarea name="current_audience" class="textarea textarea-bordered h-24" placeholder="e.g. 2,000 email subscribers, 500 LinkedIn followers, 10 past clients..."></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Blockers</h2>
+                <div class="form-control">
+                    <label class="label">
+                        <span class="label-text">What is stopping this from becoming revenue now?</span>
+                        <span class="label-text-alt text-base-content/50">Optional</span>
+                    </label>
+                    <textarea name="current_blockers" class="textarea textarea-bordered h-24" placeholder="e.g. Don't know how to price it, no time to build a landing page, unsure who the buyer is..."></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Previous Attempts</h2>
+                <div class="form-control">
+                    <label class="label">Have you tried selling, packaging, posting about, or building around this before? What happened?</label>
+                    <textarea name="previous_attempts" class="textarea textarea-bordered h-24"></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Time and Energy</h2>
+                <div class="form-control">
+                    <select name="time_available" class="select select-bordered w-full max-w-xs">
+                        <option value="" disabled selected>Select time available</option>
+                        <option value="1-2">1-2 hours/week</option>
+                        <option value="3-5">3-5 hours/week</option>
+                        <option value="5-10">5-10 hours/week</option>
+                        <option value="10+">10+ hours/week</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Preferred Revenue Model</h2>
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="preferred_revenue_model" value="consulting" class="checkbox checkbox-sm" />
+                        <span class="label-text">Quick consulting/service revenue</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="preferred_revenue_model" value="productized_service" class="checkbox checkbox-sm" />
+                        <span class="label-text">Productized service</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="preferred_revenue_model" value="digital_product" class="checkbox checkbox-sm" />
+                        <span class="label-text">Digital product</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="preferred_revenue_model" value="course" class="checkbox checkbox-sm" />
+                        <span class="label-text">Course/workshop</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="preferred_revenue_model" value="subscription" class="checkbox checkbox-sm" />
+                        <span class="label-text">Subscription</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="preferred_revenue_model" value="saas" class="checkbox checkbox-sm" />
+                        <span class="label-text">SaaS/tool</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="preferred_revenue_model" value="licensing" class="checkbox checkbox-sm" />
+                        <span class="label-text">Licensing</span>
+                    </label>
+                    <label class="label cursor-pointer justify-start gap-2">
+                        <input type="checkbox" name="preferred_revenue_model" value="not_sure" class="checkbox checkbox-sm" />
+                        <span class="label-text">Not sure</span>
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Urgency</h2>
+                <div class="form-control">
+                    <select name="urgency" class="select select-bordered w-full max-w-xs">
+                        <option value="" disabled selected>Select urgency</option>
+                        <option value="curious">Curious</option>
+                        <option value="test_soon">I want to test this soon</option>
+                        <option value="need_quickly">I need revenue quickly</option>
+                        <option value="act_immediately">I am ready to act immediately</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">File Uploads (Optional)</h2>
+                <div class="form-control">
+                    <label class="label">PDF, TXT, Markdown, DOCX, CSV, screenshots/images, ZIP</label>
+                    <input type="file" name="uploaded_files" multiple accept=".pdf,.txt,.md,.docx,.csv,.png,.jpg,.jpeg,.zip" class="file-input file-input-bordered w-full" />
+                </div>
+            </div>
+        </div>
+
+        <div class="text-center">
+            <button type="submit" class="btn btn-primary btn-lg">Submit Intake</button>
+        </div>
+    </form>
+</div>
+{{end}}

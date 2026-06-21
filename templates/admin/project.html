@@ -1,0 +1,185 @@
+{{define "title"}}Revenue Forge — {{.Project.GetString "project_title"}}{{end}}
+{{define "body"}}
+<div class="mb-6">
+    <a href="/admin/projects" class="btn btn-ghost btn-sm">&larr; Back to Projects</a>
+    <h1 class="text-3xl font-bold mt-2">{{.Project.GetString "project_title"}}</h1>
+    <div class="flex gap-2 mt-2">
+        <span class="badge badge-sm
+            {{if eq (.Project.GetString "status") "new"}}badge-info
+            {{else if eq (.Project.GetString "status") "reviewing"}}badge-warning
+            {{else if eq (.Project.GetString "status") "in_progress"}}badge-primary
+            {{else if eq (.Project.GetString "status") "complete"}}badge-success
+            {{else}}badge-ghost{{end}}">
+            {{.Project.GetString "status"}}
+        </span>
+        <span class="badge badge-sm badge-outline">{{.Project.GetString "urgency"}}</span>
+    </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="lg:col-span-1 space-y-6">
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Prospect Info</h2>
+                <div class="space-y-2 text-sm">
+                    <div><span class="font-medium">Name:</span> {{.Project.GetString "prospect_name"}}</div>
+                    <div><span class="font-medium">Email:</span> {{.Project.GetString "prospect_email"}}</div>
+                    <div><span class="font-medium">Type:</span> {{.Project.GetString "asset_type"}}</div>
+                    <div><span class="font-medium">Time:</span> {{.Project.GetString "time_available"}} hrs/wk</div>
+                    <div><span class="font-medium">Revenue Model:</span> {{.Project.GetString "preferred_revenue_model"}}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Asset Description</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "asset_description"}}</p>
+            </div>
+        </div>
+
+        {{if .Project.GetString "asset_origin"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Origin</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "asset_origin"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "who_might_care"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Who Might Care</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "who_might_care"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "existing_proof"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Existing Proof</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "existing_proof"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "current_audience"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Audience / Reach</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "current_audience"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "current_blockers"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Blockers</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "current_blockers"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "previous_attempts"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Previous Attempts</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "previous_attempts"}}</p>
+            </div>
+        </div>
+        {{end}}
+    </div>
+
+    <div class="lg:col-span-2 space-y-6">
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Operator Notes</h2>
+                <form method="POST" action="/admin/projects/{{.Id}}/notes" class="space-y-4">
+                    <div class="form-control">
+                        <label class="label">General Notes</label>
+                        <textarea name="operator_notes" class="textarea textarea-bordered h-24" placeholder="Notes about the case...">{{.Project.GetString "operator_notes"}}</textarea>
+                    </div>
+                    <div class="form-control">
+                        <label class="label">Strategic Insight</label>
+                        <textarea name="operator_strategy_notes" class="textarea textarea-bordered h-24" placeholder="Add your interpretation, commercial instincts, concerns, pattern recognition, likely buyer, suspected offer, positioning idea, or anything the AI should consider.">{{.Project.GetString "operator_strategy_notes"}}</textarea>
+                    </div>
+                    <div class="form-control">
+                        <label class="label">Constraints / Instructions for AI</label>
+                        <textarea name="operator_constraints" class="textarea textarea-bordered h-24" placeholder="Add any constraints for the AI. Example: avoid SaaS, favor quick cash, assume solo founder, keep first offer under $500, prioritize local business buyers, etc.">{{.Project.GetString "operator_constraints"}}</textarea>
+                    </div>
+                    <div class="flex gap-2">
+                        <select name="status" class="select select-bordered select-sm">
+                            <option value="new" {{if eq (.Project.GetString "status") "new"}}selected{{end}}>New</option>
+                            <option value="reviewing" {{if eq (.Project.GetString "status") "reviewing"}}selected{{end}}>Reviewing</option>
+                            <option value="in_progress" {{if eq (.Project.GetString "status") "in_progress"}}selected{{end}}>In Progress</option>
+                            <option value="complete" {{if eq (.Project.GetString "status") "complete"}}selected{{end}}>Complete</option>
+                        </select>
+                        <button type="submit" class="btn btn-primary btn-sm">Save Notes</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="card-title text-lg">AI Stages</h2>
+                    <form method="POST" action="/admin/projects/{{.Id}}/run-all" style="display:inline">
+                        <button type="submit" class="btn btn-secondary btn-sm">Run All Stages</button>
+                    </form>
+                </div>
+                <div class="space-y-4">
+                    {{range .Stages}}
+                    <div class="border rounded-lg p-4" id="stage-{{.Key}}">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center gap-2">
+                                <span class="badge badge-sm">{{.Order}}</span>
+                                <span class="font-medium">{{.Name}}</span>
+                            </div>
+                            <div class="flex gap-1">
+                                {{if .HasOutput}}
+                                <a href="#stage-{{.Key}}-output" class="btn btn-xs btn-ghost">View</a>
+                                {{end}}
+                                <form method="POST" action="/admin/projects/{{$.Id}}/run-stage/{{.Key}}" style="display:inline">
+                                    <button type="submit" class="btn btn-xs btn-primary">
+                                        {{if .HasOutput}}Re-run{{else}}Run{{end}}
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                        {{if .HasOutput}}
+                        <div class="text-sm text-base-content/70 max-h-40 overflow-y-auto mb-2 whitespace-pre-wrap" id="stage-{{.Key}}-output">
+                            {{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}
+                        </div>
+                        <details class="text-xs">
+                            <summary class="cursor-pointer text-base-content/50">Edit output</summary>
+                            <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/edit" class="mt-2 space-y-2">
+                                <textarea name="operator_edited_output" class="textarea textarea-bordered textarea-sm w-full h-32">{{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}</textarea>
+                                <textarea name="operator_notes" class="textarea textarea-bordered textarea-sm w-full h-16" placeholder="Notes about this stage...">{{.Notes}}</textarea>
+                                <button type="submit" class="btn btn-xs btn-primary">Save Edits</button>
+                            </form>
+                        </details>
+                        {{else}}
+                        <div class="text-sm text-base-content/50 italic">Not yet generated.</div>
+                        {{end}}
+                    </div>
+                    {{end}}
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Final Report</h2>
+                <p class="text-sm text-base-content/70 mb-4">Generate the final Asset-to-Offer Map report from all stage outputs.</p>
+                <div class="flex gap-2">
+                    <a href="/admin/projects/{{.Id}}/report" class="btn btn-primary btn-sm">View Report</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{{end}}

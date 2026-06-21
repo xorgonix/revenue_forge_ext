@@ -1,0 +1,28 @@
+{{define "title"}}Revenue Forge — Admin Login{{end}}
+{{define "body"}}
+<div class="hero min-h-[50vh]">
+    <div class="hero-content">
+        <div class="card bg-base-100 shadow-sm w-96">
+            <div class="card-body">
+                <h2 class="card-title text-center w-full">Operator Login</h2>
+                {{if .Error}}
+                <div class="alert alert-error alert-sm mb-2">
+                    <span>{{.Error}}</span>
+                </div>
+                {{end}}
+                <form method="POST" action="/admin/login" class="space-y-4">
+                    <div class="form-control">
+                        <label class="label">Email</label>
+                        <input type="email" name="email" required class="input input-bordered w-full" />
+                    </div>
+                    <div class="form-control">
+                        <label class="label">Password</label>
+                        <input type="password" name="password" required class="input input-bordered w-full" />
+                    </div>
+                    <button type="submit" class="btn btn-primary w-full">Login</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{{end}}

@@ -1,0 +1,10 @@
+.prose pre {
+    background: oklch(var(--b2));
+    padding: 1rem;
+    border-radius: 0.5rem;
+    overflow-x: auto;
+}
+
+.table td, .table th {
+    white-space: nowrap;
+}

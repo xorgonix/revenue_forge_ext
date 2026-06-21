@@ -1,0 +1,70 @@
+{{define "title"}}Revenue Forge — Your Report: {{.Project.GetString "project_title"}}{{end}}
+{{define "body"}}
+<div class="max-w-3xl mx-auto">
+    <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
+        <div>
+            <a href="/dashboard?email={{.Email}}" class="btn btn-ghost btn-sm">&larr; Back to My Submissions</a>
+            <h1 class="text-3xl font-bold mt-2">Asset-to-Offer Map</h1>
+            <p class="text-base-content/60">{{.Project.GetString "project_title"}}</p>
+        </div>
+        <div class="flex gap-2">
+            <button onclick="copyReport()" class="btn btn-sm btn-ghost">Copy</button>
+            <button onclick="downloadReport()" class="btn btn-sm btn-secondary">Download .md</button>
+        </div>
+    </div>
+
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body">
+            <div id="report-content" class="prose prose-sm max-w-none"></div>
+        </div>
+    </div>
+
+    <textarea id="report-md" class="hidden">{{.Report}}</textarea>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    var md = document.getElementById('report-md').value;
+    document.getElementById('report-content').innerHTML = marked.parse(md);
+});
+
+function copyReport() {
+    var md = document.getElementById('report-md').value;
+    navigator.clipboard.writeText(md).then(function() {
+        alert('Report copied to clipboard');
+    });
+}
+
+function downloadReport() {
+    var md = document.getElementById('report-md').value;
+    var title = {{.Project.GetString "project_title"}} || 'revenue-forge-report';
+    var filename = title.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.md';
+    var blob = new Blob([md], {type: 'text/markdown'});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+}
+</script>
+
+<style>
+#report-content h1 { font-size: 1.5rem; font-weight: 700; margin-top: 1.5rem; margin-bottom: 0.75rem; }
+#report-content h2 { font-size: 1.25rem; font-weight: 600; margin-top: 1.25rem; margin-bottom: 0.5rem; }
+#report-content h3 { font-size: 1.1rem; font-weight: 600; margin-top: 1rem; margin-bottom: 0.5rem; }
+#report-content p { margin-bottom: 0.75rem; line-height: 1.7; }
+#report-content ul, #report-content ol { margin-left: 1.5rem; margin-bottom: 0.75rem; }
+#report-content li { margin-bottom: 0.25rem; }
+#report-content strong { font-weight: 600; }
+#report-content code { background: oklch(var(--b2)); padding: 0.125rem 0.375rem; border-radius: 0.25rem; font-size: 0.875rem; }
+#report-content pre { background: oklch(var(--b2)); padding: 1rem; border-radius: 0.5rem; overflow-x: auto; margin-bottom: 1rem; }
+#report-content pre code { background: none; padding: 0; }
+#report-content table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }
+#report-content th, #report-content td { border: 1px solid oklch(var(--bc) / 0.2); padding: 0.5rem 0.75rem; text-align: left; }
+#report-content th { background: oklch(var(--b2)); font-weight: 600; }
+#report-content blockquote { border-left: 3px solid oklch(var(--p)); padding-left: 1rem; margin-left: 0; margin-bottom: 0.75rem; color: oklch(var(--bc) / 0.7); }
+#report-content hr { border: none; border-top: 1px solid oklch(var(--bc) / 0.2); margin: 1.5rem 0; }
+</style>
+{{end}}

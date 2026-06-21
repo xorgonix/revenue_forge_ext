@@ -1,0 +1,83 @@
+{{define "title"}}Revenue Forge — My Submissions{{end}}
+{{define "body"}}
+<div class="max-w-3xl mx-auto">
+    <div class="mb-6">
+        <a href="/" class="btn btn-ghost btn-sm">&larr; Back to Home</a>
+        <h1 class="text-3xl font-bold mt-2">My Submissions</h1>
+        <p class="text-base-content/60 mt-1">Track the status of your Revenue Forge intake submissions.</p>
+    </div>
+
+    <div class="card bg-base-100 shadow-sm mb-6">
+        <div class="card-body">
+            <form method="GET" action="/dashboard" class="flex gap-3 items-end">
+                <div class="form-control flex-1">
+                    <label class="label">Enter the email you used for your submission</label>
+                    <input type="email" name="email" value="{{.Email}}" required class="input input-bordered w-full" placeholder="your@email.com" />
+                </div>
+                <button type="submit" class="btn btn-primary">Look Up</button>
+            </form>
+        </div>
+    </div>
+
+    {{if .Email}}
+        {{if .Projects}}
+            <div class="card bg-base-100 shadow-sm">
+                <div class="card-body">
+                    <h2 class="card-title">Submissions for {{.Email}}</h2>
+                    <div class="space-y-4">
+                        {{range .Projects}}
+                        <div class="border rounded-lg p-4">
+                            <div class="flex flex-wrap items-start justify-between gap-2 mb-2">
+                                <div>
+                                    <h3 class="font-bold text-lg">{{.Title}}</h3>
+                                    <p class="text-sm text-base-content/50">Submitted {{.Created}}</p>
+                                </div>
+                                <span class="badge badge-sm
+                                    {{if eq .Status "new"}}badge-info
+                                    {{else if eq .Status "reviewing"}}badge-warning
+                                    {{else if eq .Status "in_progress"}}badge-primary
+                                    {{else if eq .Status "complete"}}badge-success
+                                    {{else}}badge-ghost{{end}}">
+                                    {{if eq .Status "new"}}New
+                                    {{else if eq .Status "reviewing"}}Reviewing
+                                    {{else if eq .Status "in_progress"}}In Progress
+                                    {{else if eq .Status "complete"}}Complete
+                                    {{else}}{{.Status}}{{end}}
+                                </span>
+                            </div>
+
+                            <p class="text-sm text-base-content/70 mb-3">{{.Description}}</p>
+
+                            <div class="flex flex-wrap gap-2 text-xs mb-2">
+                                <span class="badge badge-outline badge-sm">{{.AssetType}}</span>
+                                <span class="badge badge-outline badge-sm">{{.Urgency}}</span>
+                                <span class="badge badge-outline badge-sm">{{.TimeAvailable}} hrs/wk</span>
+                                {{if .StageCount}}
+                                <span class="badge badge-soft badge-primary badge-sm">{{.StageCount}}/9 stages complete</span>
+                                {{end}}
+                            </div>
+
+                            {{if eq .Status "new"}}
+                            <p class="text-xs text-base-content/50">Your submission is in the queue and will be reviewed soon.</p>
+                            {{else if eq .Status "reviewing"}}
+                            <p class="text-xs text-base-content/50">An operator is reviewing your submission and adding context for the AI.</p>
+                            {{else if eq .Status "in_progress"}}
+                            <p class="text-xs text-base-content/50">Your Asset-to-Offer Map is being generated. Check back soon.</p>
+                            {{else if eq .Status "complete"}}
+                            <p class="text-xs text-success mb-2">Your Asset-to-Offer Map is ready!</p>
+                            <a href="/dashboard/report/{{.Id}}?email={{$.Email}}" class="btn btn-sm btn-primary">View Report</a>
+                            {{end}}
+                        </div>
+                        {{end}}
+                    </div>
+                </div>
+            </div>
+        {{else}}
+            <div class="alert alert-info">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                <span>No submissions found for <strong>{{.Email}}</strong>. Make sure you entered the same email you used on the intake form.</span>
+            </div>
+        {{end}}
+    {{end}}
+</div>
+{{end}}
