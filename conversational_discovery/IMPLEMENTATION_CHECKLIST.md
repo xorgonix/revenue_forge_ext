@@ -11,6 +11,21 @@ Embed a schema-driven conversational discovery subsystem into Revenue Forge that
 - supports hybrid business modes
 - produces a Revenue Forge operator card
 - maps directly into Revenue Forge downstream inputs
+## Repository Surfaces
+
+This work spans three linked surfaces:
+
+- `cmd/revenueforge`: the primary Revenue Forge app. It will consume discovery output, handle hybrid project modes, and keep the operator workflow coherent.
+- `conversational_discovery`: the discovery app/prototype. It will become the schema-driven interview engine and output-card generator.
+- `PocketFlowGo-levelov`: the local orchestration reference. Use it to shape node and flow control, but do not make it the data model.
+
+The delivery order should be:
+
+1. Stabilize the discovery schema and dynamic extraction path.
+2. Render discovery state dynamically in the discovery app.
+3. Map the synthesized payload into Revenue Forge operator fields.
+4. Refactor Revenue Forge prompt routing for hybrid cases.
+5. Introduce PocketFlowGo-based orchestration where it simplifies control flow.
 
 ## Phase 1: Schema Contract
 

@@ -13,6 +13,14 @@ Its job is to interview a user about a business idea, restart, service, software
 
 In this codebase, it exists to improve Revenue Forge's intake and operator workflow.
 
+## Repository Surfaces
+
+There are two app surfaces in this repository:
+
+- `cmd/revenueforge`: the main Revenue Forge application. It owns the existing project workflow, operator fields, prompt routing, and downstream record updates.
+- `conversational_discovery`: the discovery app and prototype. It owns the schema-driven interview loop, live extraction UI, and synthesized output card shape.
+
+`PocketFlowGo-levelov` is the local reference copy of PocketFlowGo. Use it as the orchestration model for flow control, but keep the schema, extraction state, and business data model independent from it.
 The engine should still be designed in a reusable way so it can stand alone or feed other systems later, but immediate implementation should optimize for Revenue Forge.
 
 ## Product Position
