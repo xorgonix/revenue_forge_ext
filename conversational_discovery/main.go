@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
@@ -37,17 +38,56 @@ type OutputCardContract struct {
 }
 
 type DiscoverySchema struct {
-	SchemaVersion    string             `json:"schema_version"`
-	ProductName      string             `json:"product_name"`
-	EnoughToContinue EnoughToContinue   `json:"enough_to_continue"`
-	OutputCard       OutputCardContract `json:"output_card"`
-	Fields           []SchemaField      `json:"fields"`
+	SchemaVersion     string             `json:"schema_version"`
+	ProductName       string             `json:"product_name"`
+	ConversationIntro string             `json:"conversation_intro,omitempty"`
+	EnoughToContinue  EnoughToContinue   `json:"enough_to_continue"`
+	OutputCard        OutputCardContract `json:"output_card"`
+	Fields            []SchemaField      `json:"fields"`
 }
 
 type ExtractedField struct {
 	Score         int    `json:"score"`
 	Value         any    `json:"value"`
 	Justification string `json:"justification,omitempty"`
+}
+
+type FieldRuntime struct {
+	Key             string `json:"key"`
+	Status          string `json:"status"`
+	Value           any    `json:"value"`
+	Confidence      string `json:"confidence"`
+	Applicable      bool   `json:"applicable"`
+	TimesAsked      int    `json:"times_asked"`
+	LastAskedTurn   *int   `json:"last_asked_turn,omitempty"`
+	LastUpdatedTurn *int   `json:"last_updated_turn,omitempty"`
+	SourceTurns     []int  `json:"source_turns"`
+	Score           int    `json:"score"`
+	Justification   string `json:"justification,omitempty"`
+}
+
+type SessionState struct {
+	SessionID           string   `json:"session_id"`
+	Status              string   `json:"status"`
+	CurrentQuestionKey  string   `json:"current_question_key"`
+	ActiveModes         []string `json:"active_modes"`
+	CompletedFields     []string `json:"completed_fields"`
+	IncompleteFields    []string `json:"incomplete_fields"`
+	TurnCount           int      `json:"turn_count"`
+	LastUserTurnAt      string   `json:"last_user_turn_at,omitempty"`
+	LastAssistantTurnAt string   `json:"last_assistant_turn_at,omitempty"`
+}
+
+type TurnTrace struct {
+	TurnID             string   `json:"turn_id"`
+	UserMessage        string   `json:"user_message"`
+	ExtractionPrompt    string   `json:"extraction_prompt"`
+	ExtractionResponse  string   `json:"extraction_response"`
+	FieldsChanged      []string `json:"fields_changed"`
+	OpenCriticalFields []string `json:"open_critical_fields"`
+	ReadinessAfterTurn bool     `json:"readiness_after_turn"`
+	NextQuestionKey    string   `json:"next_question_key"`
+	NextQuestionReason string   `json:"next_question_reason"`
 }
 
 type ChatMessage struct {
@@ -98,16 +138,19 @@ type OutputCard struct {
 }
 
 type ChatResponse struct {
-	BotMessage      string                    `json:"bot_message"`
-	Schema          DiscoverySchema           `json:"schema"`
+	BotMessage      string                  `json:"bot_message"`
+	Schema          DiscoverySchema         `json:"schema"`
 	Extraction      map[string]ExtractedField `json:"extraction"`
-	IsComplete      bool                      `json:"is_complete"`
-	CurrentFieldKey string                    `json:"current_field_key"`
-	ActiveModes     []string                  `json:"active_modes"`
-	OutputCard      OutputCard                `json:"output_card"`
-	CompletedFields []string                  `json:"completed_fields"`
-	MissingUnknowns []string                  `json:"missing_unknowns"`
-	ReadinessReason string                    `json:"readiness_reason"`
+	IsComplete      bool                    `json:"is_complete"`
+	CurrentFieldKey string                  `json:"current_field_key"`
+	ActiveModes     []string                `json:"active_modes"`
+	OutputCard      OutputCard              `json:"output_card"`
+	CompletedFields []string                `json:"completed_fields"`
+	MissingUnknowns []string                `json:"missing_unknowns"`
+	ReadinessReason string                  `json:"readiness_reason"`
+	Session         SessionState           `json:"session"`
+	FieldStates     map[string]FieldRuntime `json:"field_states"`
+	Trace           TurnTrace               `json:"trace"`
 }
 
 var (
@@ -115,6 +158,8 @@ var (
 	activeSchema        DiscoverySchema
 	fieldIndex          map[string]SchemaField
 	currentExtraction   map[string]ExtractedField
+	fieldStates         map[string]FieldRuntime
+	sessionState        SessionState
 	conversationHistory []ChatMessage
 	stateMu             sync.Mutex
 )
@@ -128,16 +173,33 @@ func loadConfig() {
 		log.Fatalf("failed to parse app_config.json: %v", err)
 	}
 	if strings.TrimSpace(appSettings.Server.Port) == "" {
-		appSettings.Server.Port = "8091"
+		log.Fatalf("app_config.json is missing server.port")
 	}
 }
 
 func bootstrapStateLocked() {
 	currentExtraction = make(map[string]ExtractedField, len(activeSchema.Fields))
 	fieldIndex = make(map[string]SchemaField, len(activeSchema.Fields))
+	fieldStates = make(map[string]FieldRuntime, len(activeSchema.Fields))
 	for _, field := range activeSchema.Fields {
 		fieldIndex[field.Key] = field
 		currentExtraction[field.Key] = ExtractedField{}
+		fieldStates[field.Key] = FieldRuntime{
+			Key:        field.Key,
+			Status:     "unknown",
+			Confidence: "low",
+			Applicable: fieldApplies(field, nil),
+			SourceTurns: []int{},
+		}
+	}
+	sessionState = SessionState{
+		SessionID:          fmt.Sprintf("session-%d", time.Now().UnixNano()),
+		Status:             "collecting",
+		CurrentQuestionKey: "",
+		ActiveModes:        []string{},
+		CompletedFields:    []string{},
+		IncompleteFields:   []string{},
+		TurnCount:          0,
 	}
 	conversationHistory = nil
 }
@@ -448,6 +510,324 @@ func mergeExtractionState(update map[string]ExtractedField) {
 	}
 }
 
+func nowRFC3339() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+func cloneFieldStates(src map[string]FieldRuntime) map[string]FieldRuntime {
+	out := make(map[string]FieldRuntime, len(src))
+	for k, v := range src {
+		copied := v
+		if v.SourceTurns != nil {
+			copied.SourceTurns = append([]int(nil), v.SourceTurns...)
+		}
+		out[k] = copied
+	}
+	return out
+}
+
+func confidenceFromScore(score int) string {
+	switch {
+	case score >= 85:
+		return "high"
+	case score >= 45:
+		return "medium"
+	default:
+		return "low"
+	}
+}
+
+func fieldRuntimeStatus(field SchemaField, raw ExtractedField, applicable bool) string {
+	if !applicable {
+		if hasMeaningfulValue(raw.Value) || raw.Score > 0 {
+			return "complete"
+		}
+		return "not_applicable"
+	}
+	if isFieldComplete(field, raw) {
+		return "complete"
+	}
+	if hasMeaningfulValue(raw.Value) || raw.Score > 0 || strings.TrimSpace(raw.Justification) != "" {
+		return "partial"
+	}
+	return "unknown"
+}
+
+func fieldRuntimeChanged(before, after FieldRuntime) bool {
+	return before.Status != after.Status || before.Applicable != after.Applicable || before.Score != after.Score || textValue(before.Value) != textValue(after.Value) || before.Justification != after.Justification
+}
+
+func markFieldAskedLocked(fieldKey string, turnNumber int) {
+	runtime, ok := fieldStates[fieldKey]
+	if !ok {
+		return
+	}
+	runtime.TimesAsked++
+	if turnNumber > 0 {
+		turn := turnNumber
+		runtime.LastAskedTurn = &turn
+	}
+	fieldStates[fieldKey] = runtime
+}
+
+func updateFieldStatesLocked(turnNumber int, activeModes []string) []string {
+	previous := cloneFieldStates(fieldStates)
+	nextStates := make(map[string]FieldRuntime, len(activeSchema.Fields))
+	changed := make([]string, 0, len(activeSchema.Fields))
+
+	for _, field := range activeSchema.Fields {
+		prev := previous[field.Key]
+		prev.Key = field.Key
+		prev.Applicable = fieldApplies(field, activeModes)
+
+		raw := currentExtraction[field.Key]
+		prev.Value = raw.Value
+		prev.Score = raw.Score
+		prev.Justification = raw.Justification
+		prev.Confidence = confidenceFromScore(raw.Score)
+		prev.Status = fieldRuntimeStatus(field, raw, prev.Applicable)
+
+		if prev.Status == "complete" && hasMeaningfulValue(raw.Value) {
+			if len(prev.SourceTurns) == 0 || prev.SourceTurns[len(prev.SourceTurns)-1] != turnNumber {
+				prev.SourceTurns = append(prev.SourceTurns, turnNumber)
+			}
+		}
+
+		if fieldRuntimeChanged(previous[field.Key], prev) {
+			turn := turnNumber
+			prev.LastUpdatedTurn = &turn
+			changed = append(changed, field.Key)
+		}
+
+		nextStates[field.Key] = prev
+	}
+
+	fieldStates = nextStates
+	return changed
+}
+
+func openCriticalFieldLabels(activeModes []string) []string {
+	labels := make([]string, 0, len(activeSchema.EnoughToContinue.CriticalFields))
+	for _, key := range activeSchema.EnoughToContinue.CriticalFields {
+		field, ok := fieldIndex[key]
+		if !ok {
+			continue
+		}
+		if !fieldApplies(field, activeModes) {
+			continue
+		}
+		if isFieldComplete(field, currentExtraction[key]) {
+			continue
+		}
+		labels = append(labels, fieldDisplayLabel(field))
+	}
+	return labels
+}
+
+func summarizeCapturedFields(changed []string) string {
+	items := make([]string, 0, len(changed))
+	for _, key := range changed {
+		field, ok := fieldIndex[key]
+		if !ok {
+			continue
+		}
+		value := fieldText(key)
+		if value == "" {
+			continue
+		}
+		items = append(items, fmt.Sprintf("%s: %s", fieldDisplayLabel(field), value))
+		if len(items) >= 3 {
+			break
+		}
+	}
+	if len(items) == 0 {
+		return "I did not capture a new field value on this turn yet."
+	}
+	return strings.Join(items, " | ")
+}
+
+func summarizeOpenCritical(activeModes []string) string {
+	labels := openCriticalFieldLabels(activeModes)
+	if len(labels) == 0 {
+		return "The critical gaps are no longer blocking synthesis."
+	}
+	if len(labels) == 1 {
+		return "I still need " + labels[0] + "."
+	}
+	return "I still need " + joinNaturalLanguage(labels) + "."
+}
+
+func baseQuestionPriority(key string) int {
+	switch key {
+	case "business_intent":
+		return 1000
+	case "current_asset_or_capability":
+		return 950
+	case "target_customer_guess":
+		return 900
+	case "problem_or_value":
+		return 850
+	case "proof_or_signal":
+		return 800
+	case "stage_of_readiness":
+		return 750
+	case "time_available":
+		return 700
+	case "constraints":
+		return 650
+	case "business_mode_guess":
+		return 600
+	case "software_or_content_type", "build_status", "distribution_channel", "recurring_or_one_time":
+		return 500
+	case "service_type", "service_area", "delivery_capacity", "local_or_remote":
+		return 500
+	case "product_type", "inventory_or_make_to_order", "supplier_or_material_status", "fulfillment_complexity":
+		return 500
+	default:
+		return 400
+	}
+}
+
+func selectionReason(field SchemaField, runtime FieldRuntime, activeModes []string) string {
+	if len(activeSchema.EnoughToContinue.CriticalFields) > 0 {
+		for _, key := range activeSchema.EnoughToContinue.CriticalFields {
+			if key == field.Key {
+				if runtime.Status == "partial" {
+					return "critical field that is partially answered and still needs closure"
+				}
+				return "critical unanswered applicable field"
+			}
+		}
+	}
+	if field.Key == "business_mode_guess" {
+		return "mode inference is still useful before we branch"
+	}
+	if len(field.AppliesWhen) > 0 && len(activeModes) > 0 {
+		return "branch-specific follow-up now relevant"
+	}
+	if runtime.Status == "partial" {
+		return "partially answered field that can still sharpen the output"
+	}
+	return "next applicable unanswered field"
+}
+
+func selectNextQuestion(activeModes []string) (*SchemaField, string) {
+	var best *SchemaField
+	bestScore := -1 << 30
+	bestReason := ""
+	lastQuestion := sessionState.CurrentQuestionKey
+
+	for i, field := range activeSchema.Fields {
+		if !fieldApplies(field, activeModes) {
+			continue
+		}
+		runtime := fieldStates[field.Key]
+		if runtime.Status == "complete" || runtime.Status == "not_applicable" {
+			continue
+		}
+		if runtime.Status == "partial" && runtime.TimesAsked >= 2 {
+			continue
+		}
+
+		score := baseQuestionPriority(field.Key)
+		if runtime.Status == "partial" {
+			score += 140
+		} else {
+			score += 50
+		}
+		if strings.EqualFold(field.Key, lastQuestion) {
+			score -= 170
+		}
+		score -= runtime.TimesAsked * 70
+		if runtime.LastAskedTurn != nil && *runtime.LastAskedTurn == sessionState.TurnCount {
+			score -= 150
+		}
+		if len(activeSchema.EnoughToContinue.CriticalFields) > 0 {
+			for _, key := range activeSchema.EnoughToContinue.CriticalFields {
+				if key == field.Key {
+					score += 150
+					break
+				}
+			}
+		}
+		if field.Key == "business_mode_guess" && (fieldStates["business_intent"].Status != "complete" || fieldStates["current_asset_or_capability"].Status != "complete" || fieldStates["target_customer_guess"].Status != "complete") {
+			score -= 120
+		}
+		if len(field.AppliesWhen) > 0 && !containsString(field.AppliesWhen, "all") && len(activeModes) == 0 {
+			score -= 180
+		}
+		if i == 0 && best == nil {
+			score += 10
+		}
+
+		if score > bestScore {
+			copyField := field
+			best = &copyField
+			bestScore = score
+			bestReason = selectionReason(field, runtime, activeModes)
+		}
+	}
+
+	if best == nil {
+		return nil, "no applicable unanswered field remains"
+	}
+	return best, bestReason
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func buildAssistantReply(userMessage string, changed []string, activeModes []string, readinessReason string, ready bool, nextField *SchemaField) string {
+	heard := strings.TrimSpace(userMessage)
+	if len(heard) > 240 {
+		heard = heard[:240] + "..."
+	}
+	captured := summarizeCapturedFields(changed)
+	openCritical := summarizeOpenCritical(activeModes)
+
+	parts := []string{}
+	if heard != "" {
+		parts = append(parts, "What I heard: "+heard)
+	}
+	parts = append(parts, "Captured so far: "+captured)
+
+	if ready {
+		parts = append(parts, "Still unclear: "+readinessReason)
+		parts = append(parts, "Next: I have enough signal to synthesize the output card now.")
+		return strings.Join(parts, "\n\n")
+	}
+
+	parts = append(parts, "Still unclear: "+openCritical)
+	if nextField != nil {
+		parts = append(parts, "Next: "+nextField.Question)
+	} else {
+		parts = append(parts, "Next: I need one more useful detail before I stop.")
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func buildTurnTrace(turnID string, userMessage string, prompt string, response string, changed []string, openCritical []string, ready bool, nextField *SchemaField, reason string) TurnTrace {
+	trace := TurnTrace{
+		TurnID:             turnID,
+		UserMessage:        userMessage,
+		ExtractionPrompt:   prompt,
+		ExtractionResponse: response,
+		FieldsChanged:      changed,
+		OpenCriticalFields: openCritical,
+		ReadinessAfterTurn: ready,
+		NextQuestionReason: reason,
+	}
+	if nextField != nil {
+		trace.NextQuestionKey = nextField.Key
+	}
+	return trace
+}
 func deriveActiveModes() []string {
 	modes := map[string]struct{}{}
 	if field, ok := currentExtraction["business_mode_guess"]; ok {
@@ -589,18 +969,9 @@ func readinessState(activeModes []string) (bool, string, []string) {
 }
 
 func nextQuestionField(activeModes []string) *SchemaField {
-	for _, field := range activeSchema.Fields {
-		if !fieldApplies(field, activeModes) {
-			continue
-		}
-		if !isFieldComplete(field, currentExtraction[field.Key]) {
-			copyField := field
-			return &copyField
-		}
-	}
-	return nil
+	field, _ := selectNextQuestion(activeModes)
+	return field
 }
-
 func formatBulletList(items []string, empty string) string {
 	if len(items) == 0 {
 		return empty
@@ -794,10 +1165,20 @@ func promptFieldGuide() string {
 	return b.String()
 }
 
-func buildExtractorPrompt(history []ChatMessage, state map[string]ExtractedField) string {
+func buildExtractorPrompt(history []ChatMessage, state map[string]ExtractedField, currentQuestion *SchemaField, activeModes []string, session SessionState) string {
 	schemaJSON, _ := json.MarshalIndent(activeSchema, "", "  ")
 	stateJSON, _ := json.MarshalIndent(state, "", "  ")
 	historyJSON, _ := json.MarshalIndent(history, "", "  ")
+	sessionJSON, _ := json.MarshalIndent(session, "", "  ")
+
+	currentQuestionText := "none"
+	if currentQuestion != nil {
+		currentQuestionText = currentQuestion.Question
+	}
+	modeText := "none"
+	if len(activeModes) > 0 {
+		modeText = strings.Join(activeModes, ", ")
+	}
 
 	return fmt.Sprintf(`You are a schema-driven extraction engine for a conversational business discovery interview.
 
@@ -814,10 +1195,17 @@ Return raw JSON only in this shape:
 
 Rules:
 - Update only fields supported by the latest user message and the nearby conversation context.
+- Extract across all fields, not only the current question.
 - Use the field types exactly: text as strings, boolean as booleans, single_select as one exact string option, multi_select as an array of strings.
 - If the user clearly implies a value, you may infer it when the schema field allows inference.
 - Omit fields that you cannot improve.
 - Keep the response compact and valid JSON.
+
+Current question:
+%s
+
+Active modes:
+%s
 
 Schema:
 %s
@@ -825,14 +1213,13 @@ Schema:
 Current state:
 %s
 
-Field guide:
+Session state:
 %s
 
 Recent conversation:
 %s
-`, schemaJSON, stateJSON, promptFieldGuide(), historyJSON)
+`, currentQuestionText, modeText, schemaJSON, stateJSON, sessionJSON, historyJSON)
 }
-
 func extractModelContent(raw []byte) string {
 	trimmed := strings.TrimSpace(string(raw))
 	var openAI OpenAIEnvelope
@@ -854,7 +1241,7 @@ func extractModelContent(raw []byte) string {
 	return trimmed
 }
 
-func callExtractor(history []ChatMessage, state map[string]ExtractedField) (map[string]ExtractedField, error) {
+func callExtractor(prompt string) (map[string]ExtractedField, string, error) {
 	body, err := json.Marshal(map[string]any{
 		"model":       appSettings.LLMProvider.ModelName,
 		"temperature": appSettings.LLMProvider.Temperature,
@@ -862,7 +1249,7 @@ func callExtractor(history []ChatMessage, state map[string]ExtractedField) (map[
 		"messages": []map[string]string{
 			{
 				"role":    "system",
-				"content": buildExtractorPrompt(history, state),
+				"content": prompt,
 			},
 			{
 				"role":    "user",
@@ -871,12 +1258,12 @@ func callExtractor(history []ChatMessage, state map[string]ExtractedField) (map[
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	req, err := http.NewRequest(http.MethodPost, appSettings.LLMProvider.BaseURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if appSettings.LLMProvider.APIKey != "" && appSettings.LLMProvider.APIKey != "none" {
@@ -885,34 +1272,89 @@ func callExtractor(history []ChatMessage, state map[string]ExtractedField) (map[
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("extractor returned %s: %s", resp.Status, strings.TrimSpace(string(respBody)))
+		return nil, strings.TrimSpace(string(respBody)), fmt.Errorf("extractor returned %s: %s", resp.Status, strings.TrimSpace(string(respBody)))
 	}
 
 	content := extractModelContent(respBody)
 	var payload ExtractionEnvelope
 	if err := json.Unmarshal([]byte(content), &payload); err != nil {
-		return nil, fmt.Errorf("failed to parse extractor JSON: %w", err)
+		return nil, content, fmt.Errorf("failed to parse extractor JSON: %w", err)
 	}
 	if payload.DataExtractionState == nil {
 		payload.DataExtractionState = map[string]ExtractedField{}
 	}
-	return payload.DataExtractionState, nil
+	return payload.DataExtractionState, content, nil
+}
+func humanizeFieldKey(key string) string {
+	return strings.TrimSpace(strings.ReplaceAll(key, "_", " "))
+}
+
+func joinNaturalLanguage(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " and " + items[1]
+	default:
+		return strings.Join(items[:len(items)-1], ", ") + ", and " + items[len(items)-1]
+	}
+}
+
+func introTopics() []string {
+	keys := activeSchema.EnoughToContinue.CriticalFields
+	if len(keys) == 0 {
+		limit := len(activeSchema.Fields)
+		if limit > 4 {
+			limit = 4
+		}
+		keys = make([]string, 0, limit)
+		for i := 0; i < limit; i++ {
+			keys = append(keys, activeSchema.Fields[i].Key)
+		}
+	}
+
+	topics := make([]string, 0, len(keys))
+	seen := map[string]struct{}{}
+	for _, key := range keys {
+		label := humanizeFieldKey(key)
+		if label == "" {
+			continue
+		}
+		if _, exists := seen[label]; exists {
+			continue
+		}
+		seen[label] = struct{}{}
+		topics = append(topics, label)
+	}
+	return topics
 }
 
 func introMessage(nextField *SchemaField) string {
-	if nextField == nil {
-		return "We are ready to start. Share what you have in mind and I will shape it into a useful discovery card."
+	intro := strings.TrimSpace(activeSchema.ConversationIntro)
+	if intro == "" {
+		intro = "Let's map this out conversationally. I will ask one question at a time and pick up useful details when you mention them, even if they answer later questions early."
 	}
-	return fmt.Sprintf("Let's map this out conversationally. I will learn the broad shape first, then narrow only where it helps. You can mix digital, service, and physical product ideas. First: %s", nextField.Question)
+
+	topics := introTopics()
+	if len(topics) > 0 {
+		intro += "\n\nTo get us moving, I am mainly listening for " + joinNaturalLanguage(topics) + "."
+	}
+
+	if nextField == nil {
+		return intro + "\n\nShare what you have in mind and I will shape it into a useful discovery card."
+	}
+	return intro + "\n\nFirst: " + nextField.Question
 }
 
 func completionMessage() string {
@@ -922,19 +1364,35 @@ func completionMessage() string {
 func processMessage(userMessage string) (ChatResponse, error) {
 	stateMu.Lock()
 	if userMessage != "__INIT__" {
+		sessionState.TurnCount++
+		sessionState.LastUserTurnAt = nowRFC3339()
 		conversationHistory = append(conversationHistory, ChatMessage{Role: "user", Content: userMessage})
-		if len(conversationHistory) > 8 {
-			conversationHistory = cloneHistory(conversationHistory[len(conversationHistory)-8:])
+		if len(conversationHistory) > 16 {
+			conversationHistory = cloneHistory(conversationHistory[len(conversationHistory)-16:])
 		}
 	}
 	historySnapshot := recentConversationWindow()
 	stateSnapshot := cloneExtraction(currentExtraction)
+	sessionSnapshot := sessionState
 	stateMu.Unlock()
 
+	var extractionPrompt string
+	var extractionResponse string
+	changedKeys := []string{}
 	if userMessage != "__INIT__" {
-		if updates, err := callExtractor(historySnapshot, stateSnapshot); err != nil {
+		var currentQuestion *SchemaField
+		if sessionSnapshot.CurrentQuestionKey != "" {
+			if field, ok := fieldIndex[sessionSnapshot.CurrentQuestionKey]; ok {
+				copyField := field
+				currentQuestion = &copyField
+			}
+		}
+		extractionPrompt = buildExtractorPrompt(historySnapshot, stateSnapshot, currentQuestion, sessionSnapshot.ActiveModes, sessionSnapshot)
+		if updates, rawResponse, err := callExtractor(extractionPrompt); err != nil {
 			log.Printf("extractor fallback: %v", err)
+			extractionResponse = rawResponse
 		} else {
+			extractionResponse = rawResponse
 			stateMu.Lock()
 			mergeExtractionState(updates)
 			stateMu.Unlock()
@@ -943,32 +1401,67 @@ func processMessage(userMessage string) (ChatResponse, error) {
 
 	stateMu.Lock()
 	activeModes := deriveActiveModes()
-	ready, readinessReason, missing := readinessState(activeModes)
-	nextField := nextQuestionField(activeModes)
-	outputCard := buildOutputCard(activeModes, missing, ready, readinessReason)
+	turnReady, readinessReason, missing := readinessState(activeModes)
+	turnNumber := sessionState.TurnCount
+	changedKeys = updateFieldStatesLocked(turnNumber, activeModes)
+	openCritical := openCriticalFieldLabels(activeModes)
+	var nextField *SchemaField
+	nextReason := "ready to synthesize"
+	if !turnReady {
+		nextField, nextReason = selectNextQuestion(activeModes)
+		if nextField != nil {
+			markFieldAskedLocked(nextField.Key, turnNumber)
+			sessionState.CurrentQuestionKey = nextField.Key
+		} else {
+			sessionState.CurrentQuestionKey = ""
+		}
+	} else {
+		sessionState.CurrentQuestionKey = ""
+		nextField = nil
+	}
+
+	sessionState.ActiveModes = append([]string(nil), activeModes...)
+	sessionState.CompletedFields = completedFieldKeys(activeModes)
+	sessionState.IncompleteFields = missing
+	if turnReady {
+		sessionState.Status = "complete"
+	} else {
+		sessionState.Status = "collecting"
+	}
+
+	outputCard := buildOutputCard(activeModes, missing, turnReady, readinessReason)
 	var botMessage string
 	if userMessage == "__INIT__" {
 		botMessage = introMessage(nextField)
-	} else if ready || nextField == nil {
-		botMessage = completionMessage()
 	} else {
-		botMessage = nextField.Question
+		botMessage = buildAssistantReply(userMessage, changedKeys, activeModes, readinessReason, turnReady, nextField)
 	}
+
+	sessionState.LastAssistantTurnAt = nowRFC3339()
 	conversationHistory = append(conversationHistory, ChatMessage{Role: "assistant", Content: botMessage})
-	if len(conversationHistory) > 8 {
-		conversationHistory = cloneHistory(conversationHistory[len(conversationHistory)-8:])
+	if len(conversationHistory) > 16 {
+		conversationHistory = cloneHistory(conversationHistory[len(conversationHistory)-16:])
 	}
+
+	trace := TurnTrace{}
+	if userMessage != "__INIT__" {
+		trace = buildTurnTrace(fmt.Sprintf("turn-%d", turnNumber), userMessage, extractionPrompt, extractionResponse, changedKeys, openCritical, turnReady, nextField, nextReason)
+	}
+
 	response := ChatResponse{
 		BotMessage:      botMessage,
 		Schema:          activeSchema,
 		Extraction:      cloneExtraction(currentExtraction),
-		IsComplete:      ready,
+		IsComplete:      turnReady,
 		CurrentFieldKey: "",
-		ActiveModes:     activeModes,
+		ActiveModes:     append([]string(nil), activeModes...),
 		OutputCard:      outputCard,
-		CompletedFields: completedFieldKeys(activeModes),
-		MissingUnknowns: missing,
+		CompletedFields: append([]string(nil), sessionState.CompletedFields...),
+		MissingUnknowns: append([]string(nil), missing...),
 		ReadinessReason: readinessReason,
+		Session:         sessionState,
+		FieldStates:     cloneFieldStates(fieldStates),
+		Trace:           trace,
 	}
 	if nextField != nil {
 		response.CurrentFieldKey = nextField.Key
@@ -977,7 +1470,6 @@ func processMessage(userMessage string) (ChatResponse, error) {
 
 	return response, nil
 }
-
 func handleChat(c echo.Context) error {
 	var req struct {
 		Message string `json:"message"`
@@ -1009,9 +1501,6 @@ func main() {
 	e.POST("/chat", handleChat)
 
 	port := strings.TrimSpace(appSettings.Server.Port)
-	if port == "" {
-		port = "8091"
-	}
 	fmt.Printf("Revenue Forge discovery engine running on http://localhost:%s\n", port)
 	if err := e.Start(":" + port); err != nil {
 		log.Fatal(err)

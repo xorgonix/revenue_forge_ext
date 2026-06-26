@@ -1,6 +1,7 @@
 {
   "schema_version": "1.0",
   "product_name": "Conversational Discovery",
+  "conversation_intro": "We are going to have a short conversation. I will ask one question at a time, and if you mention other useful details along the way I will capture them without making you repeat yourself.",
   "enough_to_continue": {
     "critical_fields": [
       "business_intent",

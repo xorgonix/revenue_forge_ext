@@ -7,7 +7,7 @@
         <script src="https://cdn.tailwindcss.com"></script>
         <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     </head>
-    <body class="min-h-screen overflow-hidden bg-slate-950 text-slate-100">
+    <body class="min-h-screen overflow-x-hidden overflow-y-auto bg-slate-950 text-slate-100 xl:overflow-hidden">
         <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(16,185,129,0.14),_transparent_34%),radial-gradient(circle_at_bottom_right,_rgba(59,130,246,0.10),_transparent_30%)]"></div>
         <div class="relative flex min-h-screen flex-col">
             <header class="shrink-0 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur">
@@ -31,10 +31,79 @@
 
             <main
                 x-data="discoveryApp()"
-                x-init="init()"
-                class="mx-auto grid w-full max-w-[1800px] flex-1 grid-cols-1 gap-4 overflow-hidden p-4 xl:grid-cols-[340px_minmax(0,1fr)_380px] xl:p-6"
+                class="mx-auto grid w-full max-w-[1800px] flex-1 grid-cols-1 gap-4 overflow-visible p-4 xl:grid-cols-[340px_minmax(0,1fr)_380px] xl:overflow-hidden xl:p-6"
             >
-                <aside class="flex min-h-0 flex-col gap-4 overflow-hidden rounded-3xl border border-slate-800/80 bg-slate-900/60 p-4 backdrop-blur-xl xl:p-5">
+                <section id="conversation-panel" class="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-slate-800/80 bg-slate-950/70 backdrop-blur-xl xl:col-start-2 xl:col-end-3">
+                    <div class="shrink-0 border-b border-slate-800 px-5 py-4 xl:px-6">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <div class="text-xs uppercase tracking-[0.3em] text-slate-500">Conversation</div>
+                                <div class="mt-1 text-sm text-slate-300">One question at a time, with opportunistic extraction along the way.</div>
+                            </div>
+                            <div class="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-400" x-text="readinessReason || 'waiting for enough signal'"></div>
+                        </div>
+                    </div>
+
+                    <div id="chat-window" class="min-h-0 flex-1 overflow-y-auto px-5 py-5 xl:px-6">
+                        <div class="space-y-4">
+                            <template x-for="(msg, index) in messages" :key="index">
+                                <div :class="msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'">
+                                    <div
+                                        class="max-w-3xl rounded-3xl border px-4 py-3 text-sm leading-relaxed shadow-sm whitespace-pre-wrap"
+                                        :class="msg.role === 'user'
+                                            ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-50'
+                                            : 'border-slate-800 bg-slate-900/80 text-slate-200'"
+                                        x-text="msg.content"
+                                    ></div>
+                                </div>
+                            </template>
+
+                            <div x-show="isLoading" class="flex justify-start" style="display:none">
+                                <div class="flex items-center gap-3 rounded-3xl border border-slate-800 bg-slate-900/80 px-4 py-3 text-sm text-slate-400">
+                                    <div class="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-400"></div>
+                                    Engine processing...
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="conversation-composer" class="shrink-0 border-t border-slate-800 bg-slate-950/90 px-4 py-4 backdrop-blur xl:px-6">
+                        <form x-show="!intakeComplete" @submit.prevent="sendMessage(false)" class="flex flex-col gap-3">
+                            <textarea
+                                x-model="userInput"
+                                :disabled="isLoading"
+                                :placeholder="currentPrompt()"
+                                rows="5"
+                                class="min-h-[6rem] w-full resize-y rounded-2xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm leading-relaxed text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 disabled:opacity-60"
+                            ></textarea>
+                            <div class="flex justify-end">
+                                <button
+                                    type="submit"
+                                    :disabled="isLoading"
+                                    class="rounded-2xl bg-emerald-500 px-6 py-3 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:opacity-60"
+                                >
+                                    Send
+                                </button>
+                            </div>
+                        </form>
+
+                        <div x-show="intakeComplete" class="flex flex-wrap items-center justify-between gap-3" style="display:none">
+                            <div>
+                                <div class="text-xs uppercase tracking-[0.3em] text-emerald-400">Discovery complete</div>
+                                <div class="mt-1 text-sm text-slate-300">The output card is ready for the next system.</div>
+                            </div>
+                            <button
+                                type="button"
+                                @click="alert('The discovery output card is ready for handoff.')"
+                                class="rounded-2xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400"
+                            >
+                                Continue
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <aside class="flex min-h-0 flex-col gap-4 overflow-hidden rounded-3xl border border-slate-800/80 bg-slate-900/60 p-4 backdrop-blur-xl xl:col-start-1 xl:col-end-2 xl:p-5">
                     <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
                         <div class="flex items-center justify-between gap-3">
                             <div>
@@ -70,7 +139,7 @@
                                         <div class="text-sm font-semibold text-slate-100" x-text="fieldLabel(field)"></div>
                                         <div class="mt-1 text-[11px] uppercase tracking-[0.22em] text-slate-500" x-text="field.importance + ' · ' + (field.applies_when?.join(', ') || 'all')"></div>
                                     </div>
-                                    <div class="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-mono text-slate-400" x-text="fieldScore(field.key) + '/100'"></div>
+                                    <div class="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-mono text-slate-400" x-text="runtimeBadge(field)"></div>
                                 </div>
                                 <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
                                     <div class="h-full rounded-full bg-emerald-500 transition-all duration-500" :style="`width: ${Math.min(fieldScore(field.key), 100)}%`"></div>
@@ -81,77 +150,7 @@
                         </template>
                     </div>
                 </aside>
-
-                <section class="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-slate-800/80 bg-slate-950/70 backdrop-blur-xl">
-                    <div class="shrink-0 border-b border-slate-800 px-5 py-4 xl:px-6">
-                        <div class="flex flex-wrap items-center justify-between gap-3">
-                            <div>
-                                <div class="text-xs uppercase tracking-[0.3em] text-slate-500">Conversation</div>
-                                <div class="mt-1 text-sm text-slate-300">One question at a time, with opportunistic extraction along the way.</div>
-                            </div>
-                            <div class="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-400" x-text="readinessReason || 'waiting for enough signal'"></div>
-                        </div>
-                    </div>
-
-                    <div id="chat-window" class="min-h-0 flex-1 overflow-y-auto px-5 py-5 xl:px-6">
-                        <div class="space-y-4">
-                            <template x-for="(msg, index) in messages" :key="index">
-                                <div :class="msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'">
-                                    <div
-                                        class="max-w-3xl rounded-3xl border px-4 py-3 text-sm leading-relaxed shadow-sm whitespace-pre-wrap"
-                                        :class="msg.role === 'user'
-                                            ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-50'
-                                            : 'border-slate-800 bg-slate-900/80 text-slate-200'"
-                                        x-text="msg.content"
-                                    ></div>
-                                </div>
-                            </template>
-
-                            <div x-show="isLoading" class="flex justify-start" style="display:none">
-                                <div class="flex items-center gap-3 rounded-3xl border border-slate-800 bg-slate-900/80 px-4 py-3 text-sm text-slate-400">
-                                    <div class="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-400"></div>
-                                    Engine processing...
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="shrink-0 border-t border-slate-800 bg-slate-950/90 px-4 py-4 backdrop-blur xl:px-6">
-                        <form x-show="!intakeComplete" @submit.prevent="sendMessage(false)" class="flex gap-3">
-                            <input
-                                type="text"
-                                x-model="userInput"
-                                autocomplete="off"
-                                :disabled="isLoading"
-                                :placeholder="currentPrompt()"
-                                class="min-w-0 flex-1 rounded-2xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 disabled:opacity-60"
-                            />
-                            <button
-                                type="submit"
-                                :disabled="isLoading"
-                                class="rounded-2xl bg-emerald-500 px-6 py-3 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:opacity-60"
-                            >
-                                Send
-                            </button>
-                        </form>
-
-                        <div x-show="intakeComplete" class="flex flex-wrap items-center justify-between gap-3" style="display:none">
-                            <div>
-                                <div class="text-xs uppercase tracking-[0.3em] text-emerald-400">Discovery complete</div>
-                                <div class="mt-1 text-sm text-slate-300">The output card is ready for the next system.</div>
-                            </div>
-                            <button
-                                type="button"
-                                @click="alert('The discovery output card is ready for handoff.')"
-                                class="rounded-2xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400"
-                            >
-                                Continue
-                            </button>
-                        </div>
-                    </div>
-                </section>
-
-                <aside class="flex min-h-0 flex-col gap-4 overflow-hidden rounded-3xl border border-slate-800/80 bg-slate-900/60 p-4 backdrop-blur-xl xl:p-5">
+                <aside class="flex min-h-0 flex-col gap-4 overflow-hidden rounded-3xl border border-slate-800/80 bg-slate-900/60 p-4 backdrop-blur-xl xl:col-start-3 xl:col-end-4 xl:p-5">
                     <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
                         <div class="flex items-center justify-between gap-3">
                             <div>
@@ -190,6 +189,48 @@
                     </div>
 
                     <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+                        <div class="flex items-center justify-between gap-3">
+                            <div>
+                                <div class="text-[11px] uppercase tracking-[0.3em] text-slate-500">Trace</div>
+                                <div class="mt-1 text-lg font-semibold text-slate-100" x-text="traceTitle()"></div>
+                            </div>
+                            <button type="button" @click="toggleDeveloperTrace()" class="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-400 hover:border-emerald-500/40 hover:text-emerald-300" x-text="developerTraceOpen ? 'Operator view' : 'Developer view'"></button>
+                        </div>
+                        <div class="mt-4 space-y-3 text-sm text-slate-300">
+                            <div class="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+                                <div class="text-xs uppercase tracking-[0.2em] text-slate-500">User said</div>
+                                <div class="mt-1 whitespace-pre-wrap" x-text="traceUserMessage()"></div>
+                            </div>
+                            <div class="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+                                <div class="text-xs uppercase tracking-[0.2em] text-slate-500">Captured</div>
+                                <div class="mt-1 whitespace-pre-wrap" x-text="traceCaptured()"></div>
+                            </div>
+                            <div class="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+                                <div class="text-xs uppercase tracking-[0.2em] text-slate-500">Still open</div>
+                                <div class="mt-1 whitespace-pre-wrap" x-text="traceStillOpen()"></div>
+                            </div>
+                            <div class="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+                                <div class="text-xs uppercase tracking-[0.2em] text-slate-500">Ready status</div>
+                                <div class="mt-1 whitespace-pre-wrap" x-text="traceReadyState()"></div>
+                            </div>
+                            <div class="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+                                <div class="text-xs uppercase tracking-[0.2em] text-slate-500">Next question</div>
+                                <div class="mt-1 whitespace-pre-wrap" x-text="traceNextQuestion()"></div>
+                            </div>
+                            <div x-show="developerTraceOpen" class="space-y-3" style="display:none">
+                                <div class="rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2">
+                                    <div class="text-xs uppercase tracking-[0.2em] text-slate-500">Extraction prompt</div>
+                                    <pre class="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-300" x-text="tracePromptText()"></pre>
+                                </div>
+                                <div class="rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2">
+                                    <div class="text-xs uppercase tracking-[0.2em] text-slate-500">Extraction response</div>
+                                    <pre class="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-300" x-text="traceResponseText()"></pre>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
                         <div class="text-[11px] uppercase tracking-[0.3em] text-slate-500">Missing Unknowns</div>
                         <div class="mt-3 space-y-2 text-sm text-slate-300">
                             <template x-for="item in missingUnknowns" :key="item">
@@ -202,7 +243,7 @@
             </main>
         </div>
 
-        <script>
+                <script>
             function discoveryApp() {
                 return {
                     messages: [],
@@ -217,11 +258,22 @@
                         fields: []
                     },
                     extraction: {},
+                    fieldStates: {},
                     outputCard: null,
                     activeModes: [],
                     currentFieldKey: '',
                     missingUnknowns: [],
                     readinessReason: '',
+                    session: {
+                        status: 'collecting',
+                        current_question_key: '',
+                        active_modes: [],
+                        completed_fields: [],
+                        incomplete_fields: [],
+                        turn_count: 0
+                    },
+                    trace: null,
+                    developerTraceOpen: false,
 
                     init() {
                         this.bootstrap();
@@ -282,6 +334,9 @@
                         if (data.extraction) {
                             this.mergeExtraction(data.extraction);
                         }
+                        if (data.field_states) {
+                            this.mergeFieldStates(data.field_states);
+                        }
                         if (Array.isArray(data.active_modes)) {
                             this.activeModes = data.active_modes;
                         }
@@ -297,12 +352,19 @@
                         if (data.current_field_key !== undefined) {
                             this.currentFieldKey = data.current_field_key || '';
                         }
-                        this.intakeComplete = !!data.is_complete;
+                        if (data.session) {
+                            this.session = data.session;
+                        }
+                        if (data.trace !== undefined) {
+                            this.trace = data.trace;
+                        }
+                        this.intakeComplete = !!data.is_complete || this.session?.status === 'complete';
                     },
 
                     mergeSchema(schema) {
                         this.schema = schema;
                         this.ensureExtractionShape();
+                        this.ensureFieldStateShape();
                     },
 
                     ensureExtractionShape() {
@@ -311,6 +373,26 @@
                             next[field.key] = this.extraction[field.key] || { score: 0, value: null, justification: '' };
                         }
                         this.extraction = next;
+                    },
+
+                    ensureFieldStateShape() {
+                        const next = {};
+                        for (const field of this.schema.fields || []) {
+                            next[field.key] = this.fieldStates[field.key] || {
+                                key: field.key,
+                                status: 'unknown',
+                                value: null,
+                                confidence: 'low',
+                                applicable: true,
+                                times_asked: 0,
+                                last_asked_turn: null,
+                                last_updated_turn: null,
+                                source_turns: [],
+                                score: 0,
+                                justification: ''
+                            };
+                        }
+                        this.fieldStates = next;
                     },
 
                     mergeExtraction(incoming) {
@@ -338,13 +420,54 @@
                         this.extraction = next;
                     },
 
+                    mergeFieldStates(incoming) {
+                        const next = {};
+                        for (const [key, value] of Object.entries(incoming || {})) {
+                            next[key] = {
+                                key: value?.key || key,
+                                status: value?.status || 'unknown',
+                                value: value?.value ?? null,
+                                confidence: value?.confidence || 'low',
+                                applicable: !!value?.applicable,
+                                times_asked: Number(value?.times_asked ?? 0) || 0,
+                                last_asked_turn: value?.last_asked_turn ?? null,
+                                last_updated_turn: value?.last_updated_turn ?? null,
+                                source_turns: Array.isArray(value?.source_turns) ? value.source_turns : [],
+                                score: Number(value?.score ?? 0) || 0,
+                                justification: value?.justification || ''
+                            };
+                        }
+                        this.fieldStates = next;
+                    },
+
                     fieldState(key) {
                         return this.extraction[key] || { score: 0, value: null, justification: '' };
+                    },
+
+                    runtimeState(key) {
+                        return this.fieldStates[key] || {
+                            key,
+                            status: 'unknown',
+                            value: null,
+                            confidence: 'low',
+                            applicable: true,
+                            times_asked: 0,
+                            last_asked_turn: null,
+                            last_updated_turn: null,
+                            source_turns: [],
+                            score: 0,
+                            justification: ''
+                        };
                     },
 
                     fieldScore(key) {
                         const score = Number(this.fieldState(key).score || 0);
                         return Number.isFinite(score) ? score : 0;
+                    },
+
+                    runtimeBadge(field) {
+                        const state = this.runtimeState(field.key);
+                        return `${state.status || 'unknown'} · ${state.confidence || 'low'}`;
                     },
 
                     hasMeaningfulValue(value) {
@@ -368,6 +491,10 @@
                     },
 
                     fieldValue(key) {
+                        const runtime = this.runtimeState(key);
+                        if (this.hasMeaningfulValue(runtime.value)) {
+                            return this.normalizeDisplayValue(runtime.value);
+                        }
                         return this.normalizeDisplayValue(this.fieldState(key).value);
                     },
 
@@ -386,8 +513,8 @@
                     },
 
                     isComplete(key) {
-                        const state = this.fieldState(key);
-                        return this.fieldScore(key) >= 70 || this.hasMeaningfulValue(state.value);
+                        const runtime = this.runtimeState(key);
+                        return runtime.status === 'complete' || this.fieldScore(key) >= 70 || this.hasMeaningfulValue(runtime.value) || this.hasMeaningfulValue(this.fieldState(key).value);
                     },
 
                     relevantCount() {
@@ -434,19 +561,88 @@
                         ];
                     },
 
+                    traceTitle() {
+                        if (!this.trace?.turn_id) {
+                            return 'Trace will appear after the first answer is processed.';
+                        }
+                        return `Latest turn ${this.trace.turn_id}`;
+                    },
+
+                    traceUserMessage() {
+                        return this.trace?.user_message || 'No processed turn yet.';
+                    },
+
+                    traceCaptured() {
+                        if (!this.trace?.fields_changed?.length) {
+                            return 'No new field values were captured on the latest turn.';
+                        }
+                        return this.trace.fields_changed.map((key) => {
+                            const field = (this.schema.fields || []).find((item) => item.key === key);
+                            const label = field ? this.fieldLabel(field) : key.replaceAll('_', ' ');
+                            const value = this.fieldValue(key);
+                            return `${label}: ${value}`;
+                        }).join(' | ');
+                    },
+
+                    traceStillOpen() {
+                        if (this.trace?.open_critical_fields?.length) {
+                            return this.trace.open_critical_fields.join(' · ');
+                        }
+                        return 'No critical gaps are blocking synthesis.';
+                    },
+
+                    traceReadyState() {
+                        if (!this.trace?.turn_id) {
+                            return 'Waiting for the first user answer.';
+                        }
+                        return this.trace.readiness_after_turn ? 'Ready to synthesize' : 'Still collecting';
+                    },
+
+                    traceNextQuestion() {
+                        if (!this.trace?.turn_id) {
+                            return 'The next question will appear after the first answer is processed.';
+                        }
+                        if (!this.trace.next_question_key) {
+                            return this.trace.next_question_reason || 'No next question selected.';
+                        }
+                        const field = (this.schema.fields || []).find((item) => item.key === this.trace.next_question_key);
+                        const label = field ? this.fieldLabel(field) : this.trace.next_question_key.replaceAll('_', ' ');
+                        return `${label}: ${this.trace.next_question_reason || 'selected from the current state'}`;
+                    },
+
+                    tracePromptText() {
+                        return this.trace?.extraction_prompt || 'No extraction prompt yet.';
+                    },
+
+                    traceResponseText() {
+                        return this.trace?.extraction_response || 'No extraction response yet.';
+                    },
+
+                    toggleDeveloperTrace() {
+                        this.developerTraceOpen = !this.developerTraceOpen;
+                    },
+
                     glideToBottom() {
                         const win = document.getElementById('chat-window');
                         if (win) {
                             win.scrollTo({ top: win.scrollHeight, behavior: 'smooth' });
                         }
+
+                        if (window.innerWidth < 1280) {
+                            const composer = document.getElementById('conversation-composer');
+                            if (composer) {
+                                requestAnimationFrame(() => {
+                                    composer.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                                });
+                            }
+                        }
                     },
 
                     isComplete() {
-                        return !!this.intakeComplete;
+                        return !!this.intakeComplete || this.session?.status === 'complete';
                     }
                 };
             }
         </script>
     </body>
 </html>
-

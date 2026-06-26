@@ -11,6 +11,7 @@ Embed a schema-driven conversational discovery subsystem into Revenue Forge that
 - supports hybrid business modes
 - produces a Revenue Forge operator card
 - maps directly into Revenue Forge downstream inputs
+
 ## Repository Surfaces
 
 This work spans three linked surfaces:
@@ -22,10 +23,12 @@ This work spans three linked surfaces:
 The delivery order should be:
 
 1. Stabilize the discovery schema and dynamic extraction path.
-2. Render discovery state dynamically in the discovery app.
-3. Map the synthesized payload into Revenue Forge operator fields.
-4. Refactor Revenue Forge prompt routing for hybrid cases.
-5. Introduce PocketFlowGo-based orchestration where it simplifies control flow.
+2. Stabilize the interview algorithm and reply behavior.
+3. Render discovery state dynamically in the discovery app.
+4. Add operator trace and output card surfaces.
+5. Map the synthesized payload into Revenue Forge operator fields.
+6. Refactor Revenue Forge prompt routing for hybrid cases.
+7. Introduce PocketFlowGo-based orchestration where it simplifies control flow.
 
 ## Phase 1: Schema Contract
 
@@ -132,9 +135,157 @@ Done when:
 
 - a submission can be both service and digital, or physical product and service, without breaking the interview flow
 
+### 6. Implement the turn-by-turn interview algorithm
+
+Target file:
+
+- [main.go](D:/Dev/revenue_forge_ext/conversational_discovery/main.go)
+
+Tasks:
+
+- separate:
+  - extraction
+  - completeness assessment
+  - next-question selection
+  - reply construction
+- process every user turn across all schema fields
+- update per-field runtime state:
+  - `status`
+  - `times_asked`
+  - `last_asked_turn`
+  - `last_updated_turn`
+  - `applicable`
+- generate one assistant reply per turn
+
+Done when:
+
+- the engine behaves like one coherent interviewer instead of a chain of isolated prompts
+
+### 7. Add anti-loop protection and deterministic question selection
+
+Target file:
+
+- [main.go](D:/Dev/revenue_forge_ext/conversational_discovery/main.go)
+
+Tasks:
+
+- prioritize applicable critical unanswered fields first
+- avoid asking the same field twice in a row unless necessary
+- temporarily downgrade fields that remain partial after repeated asks
+- stop once `enough_to_continue` is satisfied
+- keep the chosen-next-question logic inspectable
+
+Done when:
+
+- the engine reliably progresses without getting stuck on one area
+
+### 8. Add acknowledgement and capture-summary reply construction
+
+Target file:
+
+- [main.go](D:/Dev/revenue_forge_ext/conversational_discovery/main.go)
+
+Tasks:
+
+- keep the first assistant turn to one greeting-plus-first-question message
+- on later turns, include:
+  - what was heard
+  - what was captured
+  - what remains unclear
+  - one next question
+- make this structure prompt-driven where practical
+
+Done when:
+
+- the user can see evidence that the system actually heard and used their answer
+
+
+### 8a. Add completion, pause, and resume state handling
+
+Target files:
+
+- [main.go](D:/Dev/revenue_forge_ext/conversational_discovery/main.go)
+- [index.html](D:/Dev/revenue_forge_ext/conversational_discovery/index.html)
+
+Tasks:
+
+- separate session readiness from idle detection
+- do not auto-finish after short inactivity
+- add an explicit session state model:
+  - `collecting`
+  - `ready`
+  - `paused`
+  - `synthesizing`
+  - `complete`
+- allow gentle idle reminders without changing completion state
+- preserve conversation and field state across pause/resume
+
+Done when:
+
+- the app never mistakes temporary inactivity for interview completion
+
+### 8b. Define session, field, and turn trace runtime state
+
+Target file:
+
+- [main.go](D:/Dev/revenue_forge_ext/conversational_discovery/main.go)
+
+Tasks:
+
+- add explicit session state:
+  - `collecting`
+  - `ready`
+  - `paused`
+  - `synthesizing`
+  - `complete`
+- add per-field runtime state keyed by schema field name
+- add a turn trace record for:
+  - user text
+  - extraction prompt
+  - extraction response
+  - changed fields
+  - readiness result
+  - next question decision
+- keep state ownership in the runtime, not the schema
+
+Done when:
+
+- the interview engine has a concrete state model the build agent can implement directly
+
+### 8c. Define and implement the exact turn loop contract
+
+Target file:
+
+- [main.go](D:/Dev/revenue_forge_ext/conversational_discovery/main.go)
+
+Tasks:
+
+- implement one init turn that sends:
+  - greeting
+  - coverage explanation
+  - first question
+- do not run extraction on the synthetic opening turn
+- process each submitted user turn in a fixed order:
+  - append user turn
+  - create trace
+  - build extraction prompt
+  - call extractor
+  - parse result
+  - update field state
+  - recompute modes
+  - recompute applicability
+  - recompute readiness
+  - choose next question
+  - build one assistant reply
+  - persist updated state
+- make readiness transition stop ordinary questioning by default
+
+Done when:
+
+- the runtime has one stable turn machine instead of ad hoc turn handling
 ## Phase 3: Frontend
 
-### 6. Make the UI render extraction fields dynamically
+### 9. Make the UI render extraction fields dynamically
 
 Target file:
 
@@ -151,7 +302,43 @@ Done when:
 
 - the UI works with expanded schema fields without hand-editing the page each time
 
-### 7. Add operator-facing output card display
+### 10. Restore and stabilize the conversation-first layout
+
+Target file:
+
+- [index.html](D:/Dev/revenue_forge_ext/conversational_discovery/index.html)
+
+Tasks:
+
+- preserve the three-surface layout:
+  - field progress
+  - conversation
+  - output/trace
+- keep the conversation visually central on desktop
+- ensure the composer remains visible when the user is expected to answer
+- keep paragraph input comfortable with a textarea
+
+Done when:
+
+- the page feels physically stable and the user never loses the place to answer
+
+### 11. Add smooth auto-scroll behavior that keeps the latest turn visible
+
+Target file:
+
+- [index.html](D:/Dev/revenue_forge_ext/conversational_discovery/index.html)
+
+Tasks:
+
+- smoothly scroll the conversation to the latest message
+- on smaller screens also keep the composer in view
+- avoid asking a question and leaving it off-screen
+
+Done when:
+
+- new turns stay visible without the user fighting the layout
+
+### 12. Add operator-facing output card display
 
 Target file:
 
@@ -171,9 +358,54 @@ Done when:
 
 - the discovery session ends in a clear summary card instead of only field values
 
+### 13. Add per-turn trace surface
+
+Target file:
+
+- [index.html](D:/Dev/revenue_forge_ext/conversational_discovery/index.html)
+
+Tasks:
+
+- show the last turn's:
+  - submitted user text
+  - extractor prompt
+  - extractor response
+  - changed fields
+  - readiness result
+  - next-question decision
+- support a lighter standard view and a richer developer view
+
+Done when:
+
+- it is easy to see how the last answer became the next prompt and state update
+
+
+### 13a. Define the UI trace panel contract
+
+Target file:
+
+- [index.html](D:/Dev/revenue_forge_ext/conversational_discovery/index.html)
+
+Tasks:
+
+- provide a standard trace view for operators
+- provide an expanded developer trace view
+- update the trace only once per completed user turn
+- show:
+  - user text
+  - changed fields
+  - unresolved important fields
+  - readiness state
+  - next question reason
+- keep raw prompt and raw extractor response available in developer mode
+- keep the trace panel subordinate to the conversation on desktop and non-disruptive on mobile
+
+Done when:
+
+- the trace surface is clear enough that someone can understand the latest turn without reading logs
 ## Phase 4: Revenue Forge Integration
 
-### 8. Update Revenue Forge data model for hybrid mode support
+### 14. Update Revenue Forge data model for hybrid mode support
 
 Target file:
 
@@ -192,7 +424,7 @@ Done when:
 
 - a project can represent hybrid business modes cleanly
 
-### 9. Map discovery output into Revenue Forge operator fields
+### 15. Map discovery output into Revenue Forge operator fields
 
 Target files:
 
@@ -211,7 +443,7 @@ Done when:
 
 - discovery output can directly seed the operator workspace
 
-### 10. Make prompt routing composable instead of exclusive
+### 16. Make prompt routing composable instead of exclusive
 
 Target files:
 
@@ -235,7 +467,7 @@ Done when:
 
 - a hybrid case is analyzed once with multiple relevant lenses, not three disconnected times
 
-### 11. Update report generation for hybrid cases
+### 17. Update report generation for hybrid cases
 
 Target file:
 
@@ -253,7 +485,24 @@ Done when:
 
 ## Phase 5: Research Orchestration
 
-### 12. Use PocketFlowGo for discovery and research orchestration
+### 18. Externalize interview templates and prompt fragments
+
+Target area:
+
+- new prompt/template files under `conversational_discovery`
+
+Tasks:
+
+- move interview framing text out of compiled code
+- externalize extraction prompt template
+- externalize synthesis prompt template
+- support simple placeholders and conditional inserts
+
+Done when:
+
+- prompt wording can be revised without changing Go control logic
+
+### 19. Use PocketFlowGo for discovery and research orchestration
 
 Target area:
 
@@ -281,14 +530,18 @@ Done when:
 
 1. Expand the schema contract
 2. Make backend extraction dynamic
-3. Add enough-to-continue logic
-4. Make frontend extraction rendering dynamic
-5. Add the output card
-6. Integrate discovery output into Revenue Forge operator fields
-7. Upgrade Revenue Forge mode handling to hybrid
-8. Refactor prompt composition
-9. Refactor report generation
-10. Add PocketFlowGo orchestration cleanup where it reduces complexity
+3. Implement turn runtime state and question selection
+4. Add enough-to-continue logic
+5. Add acknowledgement and anti-loop behavior
+6. Make frontend extraction rendering dynamic
+7. Stabilize conversation layout and scrolling
+8. Add trace and output card surfaces
+9. Integrate discovery output into Revenue Forge operator fields
+10. Upgrade Revenue Forge mode handling to hybrid
+11. Refactor prompt composition
+12. Refactor report generation
+13. Externalize templates
+14. Add PocketFlowGo orchestration cleanup where it reduces complexity
 
 ## Important Guardrails
 
@@ -298,6 +551,9 @@ Done when:
 - do not run all three complete prompt trees by default
 - do not let PocketFlowGo become the data model
 - do not overbuild schema complexity in v1
+- do not hide the composer or newest question off-screen
+- do not emit duplicate opening messages
+- do not make prompt/debug visibility depend on reading server logs
 
 ## First Files To Read Before Coding
 
