@@ -1,9 +1,28 @@
 {{define "title"}}Revenue Forge — {{.Project.GetString "project_title"}}{{end}}
 {{define "body"}}
+{{if .Error}}
+<div class="alert alert-error alert-soft mb-4">
+    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+    <span>{{.Error}}</span>
+</div>
+{{end}}
 <div class="mb-6">
     <a href="/admin/projects" class="btn btn-ghost btn-sm">&larr; Back to Projects</a>
     <h1 class="text-3xl font-bold mt-2">{{.Project.GetString "project_title"}}</h1>
-    <div class="flex gap-2 mt-2">
+    <div class="flex flex-wrap gap-2 mt-2">
+        <span class="badge badge-sm
+            {{if eq .PrimaryMode "digital"}}badge-info
+            {{else if eq .PrimaryMode "service"}}badge-success
+            {{else if eq .PrimaryMode "physical_product"}}badge-warning
+            {{else}}badge-ghost{{end}}">
+            {{if eq .PrimaryMode "digital"}}Digital
+            {{else if eq .PrimaryMode "service"}}Service
+            {{else if eq .PrimaryMode "physical_product"}}Product
+            {{else}}-{{end}}
+        </span>
+        <span class="badge badge-sm badge-outline">
+            {{if .ModeSummary}}{{.ModeSummary}}{{else}}{{.Project.GetString "business_stream"}}{{end}}
+        </span>
         <span class="badge badge-sm
             {{if eq (.Project.GetString "status") "new"}}badge-info
             {{else if eq (.Project.GetString "status") "reviewing"}}badge-warning
@@ -22,18 +41,47 @@
             <div class="card-body">
                 <h2 class="card-title text-lg">Prospect Info</h2>
                 <div class="space-y-2 text-sm">
+                    <div><span class="font-medium">Primary mode:</span> {{if .PrimaryMode}}{{.PrimaryMode}}{{else}}{{.Project.GetString "business_stream"}}{{end}}</div>
+                    <div><span class="font-medium">Active modes:</span> {{if .ModeSummary}}{{.ModeSummary}}{{else}}{{.Project.GetString "business_stream"}}{{end}}</div>
                     <div><span class="font-medium">Name:</span> {{.Project.GetString "prospect_name"}}</div>
                     <div><span class="font-medium">Email:</span> {{.Project.GetString "prospect_email"}}</div>
                     <div><span class="font-medium">Type:</span> {{.Project.GetString "asset_type"}}</div>
                     <div><span class="font-medium">Time:</span> {{.Project.GetString "time_available"}} hrs/wk</div>
                     <div><span class="font-medium">Revenue Model:</span> {{.Project.GetString "preferred_revenue_model"}}</div>
+                    {{if eq (.Project.GetString "business_stream") "local_service"}}
+                        {{if .Project.GetString "service_area"}}
+                        <div><span class="font-medium">Service Area:</span> {{.Project.GetString "service_area"}}</div>
+                        {{end}}
+                        {{if .Project.GetString "licenses_certifications"}}
+                        <div><span class="font-medium">Licenses:</span> {{.Project.GetString "licenses_certifications"}}</div>
+                        {{end}}
+                    {{end}}
+                    {{if eq (.Project.GetString "business_stream") "physical_product"}}
+                        {{if .Project.GetString "cogs_suppliers"}}
+                        <div><span class="font-medium">COGS/Suppliers:</span> {{.Project.GetString "cogs_suppliers"}}</div>
+                        {{end}}
+                        {{if .Project.GetString "manufacturing_process"}}
+                        <div><span class="font-medium">Manufacturing:</span> {{.Project.GetString "manufacturing_process"}}</div>
+                        {{end}}
+                    {{end}}
+                    {{if or (eq (.Project.GetString "business_stream") "local_service") (eq (.Project.GetString "business_stream") "physical_product")}}
+                        {{if .Project.GetString "equipment_overhead"}}
+                        <div><span class="font-medium">Equipment:</span> {{.Project.GetString "equipment_overhead"}}</div>
+                        {{end}}
+                    {{end}}
                 </div>
             </div>
         </div>
 
         <div class="card bg-base-100 shadow-sm">
             <div class="card-body">
-                <h2 class="card-title text-lg">Asset Description</h2>
+                <h2 class="card-title text-lg">
+                    {{if or (eq (.Project.GetString "business_stream") "local_service") (eq (.Project.GetString "business_stream") "physical_product")}}
+                    Business Foundation Description
+                    {{else}}
+                    Asset Description
+                    {{end}}
+                </h2>
                 <p class="text-sm text-base-content/70">{{.Project.GetString "asset_description"}}</p>
             </div>
         </div>
@@ -68,7 +116,15 @@
         {{if .Project.GetString "current_audience"}}
         <div class="card bg-base-100 shadow-sm">
             <div class="card-body">
-                <h2 class="card-title text-lg">Audience / Reach</h2>
+                <h2 class="card-title text-lg">
+                    {{if eq (.Project.GetString "business_stream") "local_service"}}
+                    Local Network / Community Ties
+                    {{else if eq (.Project.GetString "business_stream") "physical_product"}}
+                    Target Shopper / Visual Audience
+                    {{else}}
+                    Audience / Reach
+                    {{end}}
+                </h2>
                 <p class="text-sm text-base-content/70">{{.Project.GetString "current_audience"}}</p>
             </div>
         </div>
@@ -91,6 +147,34 @@
             </div>
         </div>
         {{end}}
+
+        {{if .Project.GetString "research_dossier_json"}}
+        <div class="card bg-base-100 shadow-sm" id="research-card">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Deep Research Dossier</h2>
+                <div class="text-sm text-base-content/70 max-h-96 overflow-y-auto research-content" id="research-content"></div>
+                <textarea id="research-md" class="hidden">{{.Project.GetString "research_dossier_json"}}</textarea>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "discovery_payload_json"}}
+        <div class="card bg-base-100 shadow-sm" id="discovery-card">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Discovery Payload</h2>
+                <p class="text-xs text-base-content/50">This is the handoff card for downstream systems.</p>
+                <textarea class="textarea textarea-bordered w-full h-48 text-xs font-mono">{{.Project.GetString "discovery_payload_json"}}</textarea>
+            </div>
+        </div>
+        {{end}}
+        {{if .Project.GetString "previous_attempts"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Previous Attempts</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "previous_attempts"}}</p>
+            </div>
+        </div>
+        {{end}}
     </div>
 
     <div class="lg:col-span-2 space-y-6">
@@ -98,17 +182,26 @@
             <div class="card-body">
                 <h2 class="card-title text-lg">Operator Notes</h2>
                 <form method="POST" action="/admin/projects/{{.Id}}/notes" class="space-y-4">
-                    <div class="form-control">
-                        <label class="label">General Notes</label>
-                        <textarea name="operator_notes" class="textarea textarea-bordered h-24" placeholder="Notes about the case...">{{.Project.GetString "operator_notes"}}</textarea>
+                    <div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium">General Notes</span>
+                            <span class="text-xs text-base-content/50 counter" data-target="operator_notes">0 / 50,000</span>
+                        </div>
+                        <textarea name="operator_notes" data-max="50000" oninput="updateCounter(this)" class="textarea w-full h-24 mt-1" placeholder="Notes about the case...">{{.Project.GetString "operator_notes"}}</textarea>
                     </div>
-                    <div class="form-control">
-                        <label class="label">Strategic Insight</label>
-                        <textarea name="operator_strategy_notes" class="textarea textarea-bordered h-24" placeholder="Add your interpretation, commercial instincts, concerns, pattern recognition, likely buyer, suspected offer, positioning idea, or anything the AI should consider.">{{.Project.GetString "operator_strategy_notes"}}</textarea>
+                    <div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium">Strategic Insight</span>
+                            <span class="text-xs text-base-content/50 counter" data-target="operator_strategy_notes">0 / 50,000</span>
+                        </div>
+                        <textarea name="operator_strategy_notes" data-max="50000" oninput="updateCounter(this)" class="textarea w-full h-24 mt-1" placeholder="Add your interpretation, commercial instincts, concerns, pattern recognition, likely buyer, suspected offer, positioning idea, or anything the AI should consider.">{{.Project.GetString "operator_strategy_notes"}}</textarea>
                     </div>
-                    <div class="form-control">
-                        <label class="label">Constraints / Instructions for AI</label>
-                        <textarea name="operator_constraints" class="textarea textarea-bordered h-24" placeholder="Add any constraints for the AI. Example: avoid SaaS, favor quick cash, assume solo founder, keep first offer under $500, prioritize local business buyers, etc.">{{.Project.GetString "operator_constraints"}}</textarea>
+                    <div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium">Constraints / Instructions for AI</span>
+                            <span class="text-xs text-base-content/50 counter" data-target="operator_constraints">0 / 50,000</span>
+                        </div>
+                        <textarea name="operator_constraints" data-max="50000" oninput="updateCounter(this)" class="textarea w-full h-24 mt-1" placeholder="Add any constraints for the AI. Example: avoid SaaS, favor quick cash, assume solo founder, keep first offer under $500, prioritize local business buyers, etc.">{{.Project.GetString "operator_constraints"}}</textarea>
                     </div>
                     <div class="flex gap-2">
                         <select name="status" class="select select-bordered select-sm">
@@ -124,12 +217,25 @@
         </div>
 
         <div class="card bg-base-100 shadow-sm">
+            <div class="card-body p-4">
+                <form method="POST" action="/admin/projects/{{.Id}}/fill-fields">
+                    <button type="submit" class="btn btn-accent btn-sm btn-block">Fill In All Fields</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
             <div class="card-body">
-                <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center justify-between mb-4" id="stages-header">
                     <h2 class="card-title text-lg">AI Stages</h2>
-                    <form method="POST" action="/admin/projects/{{.Id}}/run-all" style="display:inline">
-                        <button type="submit" class="btn btn-secondary btn-sm">Run All Stages</button>
-                    </form>
+                    <div class="flex gap-2">
+                        <form method="POST" action="/admin/projects/{{.Id}}/run-research" style="display:inline">
+                            <button type="submit" class="btn btn-accent btn-sm">Run Deep Research</button>
+                        </form>
+                        <form method="POST" action="/admin/projects/{{.Id}}/run-all" style="display:inline">
+                            <button type="submit" class="btn btn-secondary btn-sm">Run All Stages</button>
+                        </form>
+                    </div>
                 </div>
                 <div class="space-y-4">
                     {{range .Stages}}
@@ -141,7 +247,7 @@
                             </div>
                             <div class="flex gap-1">
                                 {{if .HasOutput}}
-                                <a href="#stage-{{.Key}}-output" class="btn btn-xs btn-ghost">View</a>
+                                <button type="button" onclick="showPreview('{{.Key}}')" class="btn btn-xs btn-ghost">Preview</button>
                                 {{end}}
                                 <form method="POST" action="/admin/projects/{{$.Id}}/run-stage/{{.Key}}" style="display:inline">
                                     <button type="submit" class="btn btn-xs btn-primary">
@@ -151,14 +257,21 @@
                             </div>
                         </div>
                         {{if .HasOutput}}
-                        <div class="text-sm text-base-content/70 max-h-40 overflow-y-auto mb-2 whitespace-pre-wrap" id="stage-{{.Key}}-output">
-                            {{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}
-                        </div>
+                        <textarea class="hidden" id="stage-md-{{.Key}}">{{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}</textarea>
+                        <div class="stage-output text-sm text-base-content/70 max-h-60 overflow-y-auto mb-2" id="stage-{{.Key}}-output"></div>
                         <details class="text-xs">
                             <summary class="cursor-pointer text-base-content/50">Edit output</summary>
                             <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/edit" class="mt-2 space-y-2">
-                                <textarea name="operator_edited_output" class="textarea textarea-bordered textarea-sm w-full h-32">{{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}</textarea>
-                                <textarea name="operator_notes" class="textarea textarea-bordered textarea-sm w-full h-16" placeholder="Notes about this stage...">{{.Notes}}</textarea>
+                                <div class="flex items-center justify-between">
+                                    <span class="text-sm font-medium">Edited Output</span>
+                                    <span class="text-xs text-base-content/50 counter" data-target="edited_{{.Key}}">0 / 200,000</span>
+                                </div>
+                                <textarea name="operator_edited_output" data-max="200000" oninput="updateCounter(this)" data-counter-id="edited_{{.Key}}" class="textarea w-full h-32">{{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}</textarea>
+                                <div class="flex items-center justify-between">
+                                    <span class="text-sm font-medium">Stage Notes</span>
+                                    <span class="text-xs text-base-content/50 counter" data-target="notes_{{.Key}}">0 / 50,000</span>
+                                </div>
+                                <textarea name="operator_notes" data-max="50000" oninput="updateCounter(this)" data-counter-id="notes_{{.Key}}" class="textarea w-full h-16" placeholder="Notes about this stage...">{{.Notes}}</textarea>
                                 <button type="submit" class="btn btn-xs btn-primary">Save Edits</button>
                             </form>
                         </details>
@@ -182,4 +295,167 @@
         </div>
     </div>
 </div>
+
+{{range .Stages}}
+{{if .HasOutput}}
+<textarea class="hidden" id="prior-{{.Key}}">{{.PriorOutput}}</textarea>
+<textarea class="hidden" id="prompt-{{.Key}}">{{.Prompt}}</textarea>
+{{end}}
+{{end}}
+
+<dialog id="preview-modal" class="modal">
+    <div class="modal-box w-11/12 max-w-4xl">
+        <form method="dialog">
+            <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2">X</button>
+        </form>
+        <h3 class="font-bold text-lg mb-4" id="modal-title">Stage Preview</h3>
+
+        <div role="tablist" class="tabs tabs-boxed mb-4">
+            <input type="radio" name="preview_tabs" role="tab" class="tab" aria-label="Previous Output" checked="checked" onclick="showTab('prior')" />
+            <input type="radio" name="preview_tabs" role="tab" class="tab" aria-label="Next Prompt" onclick="showTab('prompt')" />
+        </div>
+
+        <div id="tab-prior" class="tab-content">
+            <div class="text-sm text-base-content/50 mb-2">Output from the previous stage (fed into this stage as context):</div>
+            <div id="modal-prior" class="preview-content border rounded-lg p-4 max-h-[50vh] overflow-y-auto bg-base-200"></div>
+        </div>
+
+        <div id="tab-prompt" class="tab-content hidden">
+            <div class="text-sm text-base-content/50 mb-2">Full prompt sent to the AI for this stage:</div>
+            <div id="modal-prompt" class="preview-content border rounded-lg p-4 max-h-[50vh] overflow-y-auto bg-base-200 font-mono text-xs whitespace-pre-wrap"></div>
+        </div>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+        <button>close</button>
+    </form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+function formatNum(n) {
+    return n.toLocaleString();
+}
+
+function updateCounter(el) {
+    var max = parseInt(el.getAttribute('data-max'));
+    var len = el.value.length;
+    var id = el.getAttribute('data-counter-id') || el.getAttribute('name');
+    var counter = document.querySelector('.counter[data-target="' + id + '"]');
+    if (counter) {
+        counter.textContent = formatNum(len) + ' / ' + formatNum(max);
+        if (max > 0 && len > max * 0.9) {
+            counter.classList.add('text-error');
+            counter.classList.remove('text-warning', 'text-base-content/50');
+        } else if (max > 0 && len > max * 0.75) {
+            counter.classList.add('text-warning');
+            counter.classList.remove('text-error', 'text-base-content/50');
+        } else {
+            counter.classList.remove('text-error', 'text-warning');
+            counter.classList.add('text-base-content/50');
+        }
+    }
+}
+
+function initCounters() {
+    document.querySelectorAll('textarea[data-max]').forEach(function(el) {
+        updateCounter(el);
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    initCounters();
+
+    document.querySelectorAll('.stage-output').forEach(function(el) {
+        var key = el.id.replace('stage-', '').replace('-output', '');
+        var md = document.getElementById('stage-md-' + key);
+        if (md) {
+            el.innerHTML = marked.parse(md.value);
+        }
+    });
+
+    var researchMd = document.getElementById('research-md');
+    if (researchMd && researchMd.value.trim()) {
+        document.getElementById('research-content').innerHTML = marked.parse(researchMd.value);
+    }
+});
+
+function showPreview(key) {
+    var modal = document.getElementById('preview-modal');
+    var title = document.getElementById('modal-title');
+    var priorEl = document.getElementById('prior-' + key);
+    var promptEl = document.getElementById('prompt-' + key);
+    var priorContent = document.getElementById('modal-prior');
+    var promptContent = document.getElementById('modal-prompt');
+
+    var isNonDigital = '{{.Project.GetString "business_stream"}}' === 'local_service' || '{{.Project.GetString "business_stream"}}' === 'physical_product';
+
+    var names = {
+        'asset_extraction': isNonDigital ? '1. Foundation Extraction' : '1. Asset Extraction',
+        'commercial_interpretation': '2. Commercial Interpretation',
+        'buyer_mapping': '3. Buyer Mapping',
+        'revenue_paths': '4. Revenue Paths',
+        'recommended_offer': '5. Recommended First Offer',
+        'sales_angle': '6. Sales Angle',
+        'pricing_risk': '7. Pricing & Risk',
+        'content_outreach': '8. Content & Outreach Plan',
+        'final_synthesis': '9. Final Synthesis'
+    };
+    title.textContent = names[key] || key;
+
+    if (priorEl && priorEl.value.trim()) {
+        priorContent.innerHTML = marked.parse(priorEl.value);
+    } else {
+        priorContent.innerHTML = '<span class="text-base-content/40 italic">No previous output (first stage).</span>';
+    }
+
+    if (promptEl) {
+        promptContent.textContent = promptEl.value;
+    } else {
+        promptContent.textContent = 'No prompt available.';
+    }
+
+    // Reset to first tab
+    document.querySelector('input[name="preview_tabs"][aria-label="Previous Output"]').checked = true;
+    document.getElementById('tab-prior').classList.remove('hidden');
+    document.getElementById('tab-prompt').classList.add('hidden');
+
+    modal.showModal();
+}
+
+function showTab(tab) {
+    document.getElementById('tab-prior').classList.toggle('hidden', tab !== 'prior');
+    document.getElementById('tab-prompt').classList.toggle('hidden', tab !== 'prompt');
+}
+</script>
+
+<style>
+.stage-output h1 { font-size: 1.25rem; font-weight: 700; margin-top: 1rem; margin-bottom: 0.5rem; }
+.stage-output h2 { font-size: 1.1rem; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.5rem; }
+.stage-output h3 { font-size: 1rem; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.25rem; }
+.stage-output p { margin-bottom: 0.5rem; line-height: 1.6; }
+.stage-output ul, .stage-output ol { margin-left: 1.25rem; margin-bottom: 0.5rem; }
+.stage-output li { margin-bottom: 0.125rem; }
+.stage-output strong { font-weight: 600; }
+.stage-output code { background: oklch(var(--b2)); padding: 0.1rem 0.25rem; border-radius: 0.25rem; font-size: 0.8rem; }
+.stage-output pre { background: oklch(var(--b2)); padding: 0.75rem; border-radius: 0.5rem; overflow-x: auto; margin-bottom: 0.5rem; }
+.stage-output pre code { background: none; padding: 0; }
+.stage-output table { width: 100%; border-collapse: collapse; margin-bottom: 0.5rem; }
+.stage-output th, .stage-output td { border: 1px solid oklch(var(--bc) / 0.2); padding: 0.375rem 0.5rem; text-align: left; font-size: 0.8rem; }
+.stage-output th { background: oklch(var(--b2)); font-weight: 600; }
+.stage-output blockquote { border-left: 3px solid oklch(var(--p)); padding-left: 0.75rem; margin-left: 0; margin-bottom: 0.5rem; color: oklch(var(--bc) / 0.7); }
+
+.preview-content h1 { font-size: 1.25rem; font-weight: 700; margin-top: 1rem; margin-bottom: 0.5rem; }
+.preview-content h2 { font-size: 1.1rem; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.5rem; }
+.preview-content h3 { font-size: 1rem; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.25rem; }
+.preview-content p { margin-bottom: 0.5rem; line-height: 1.6; }
+.preview-content ul, .preview-content ol { margin-left: 1.25rem; margin-bottom: 0.5rem; }
+.preview-content li { margin-bottom: 0.125rem; }
+.preview-content strong { font-weight: 600; }
+.preview-content code { background: oklch(var(--b2)); padding: 0.1rem 0.25rem; border-radius: 0.25rem; font-size: 0.8rem; }
+.preview-content pre { background: oklch(var(--b2)); padding: 0.75rem; border-radius: 0.5rem; overflow-x: auto; margin-bottom: 0.5rem; }
+.preview-content pre code { background: none; padding: 0; }
+.preview-content table { width: 100%; border-collapse: collapse; margin-bottom: 0.5rem; }
+.preview-content th, .preview-content td { border: 1px solid oklch(var(--bc) / 0.2); padding: 0.375rem 0.5rem; text-align: left; font-size: 0.8rem; }
+.preview-content th { background: oklch(var(--b2)); font-weight: 600; }
+</style>
 {{end}}

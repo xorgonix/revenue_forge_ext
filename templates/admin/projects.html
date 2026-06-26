@@ -7,13 +7,13 @@
 <div class="card bg-base-100 shadow-sm mb-6">
     <div class="card-body">
         <form method="GET" action="/admin/projects" class="flex flex-wrap gap-4 items-end">
-            <div class="form-control">
-                <label class="label">Search</label>
-                <input type="text" name="search" value="{{.Search}}" class="input input-bordered input-sm" placeholder="Name, title, email..." />
-            </div>
-            <div class="form-control">
-                <label class="label">Status</label>
-                <select name="status" class="select select-bordered select-sm">
+            <label class="input w-full max-w-xs">
+                <span class="label">Search</span>
+                <input type="text" name="search" value="{{.Search}}" placeholder="Name, title, email..." />
+            </label>
+            <div class="flex flex-col">
+                <span class="text-sm mb-1">Status</span>
+                <select name="status" class="select">
                     <option value="">All</option>
                     <option value="new" {{if eq .StatusFilter "new"}}selected{{end}}>New</option>
                     <option value="reviewing" {{if eq .StatusFilter "reviewing"}}selected{{end}}>Reviewing</option>
@@ -38,6 +38,7 @@
                         <th>Date</th>
                         <th>Title</th>
                         <th>Prospect</th>
+                        <th>Stream</th>
                         <th>Status</th>
                         <th>Urgency</th>
                         <th>Type</th>
@@ -51,6 +52,15 @@
                         <td class="text-sm">{{.Created}}</td>
                         <td class="font-medium">{{.Title}}</td>
                         <td>{{.ProspectName}}</td>
+                        <td>
+                            <span class="badge badge-sm
+                                {{if eq .PrimaryMode "digital"}}badge-info
+                                {{else if eq .PrimaryMode "service"}}badge-success
+                                {{else if eq .PrimaryMode "physical_product"}}badge-warning
+                                {{else}}badge-ghost{{end}}">
+                                {{if .Stream}}{{.Stream}}{{else}}-{{end}}
+                            </span>
+                        </td>
                         <td>
                             <span class="badge badge-sm
                                 {{if eq .Status "new"}}badge-info
@@ -72,7 +82,7 @@
                     </tr>
                     {{else}}
                     <tr>
-                        <td colspan="8" class="text-center py-8 text-base-content/50">
+                        <td colspan="9" class="text-center py-8 text-base-content/50">
                             No projects found.
                         </td>
                     </tr>
