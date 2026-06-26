@@ -1,0 +1,5 @@
+{
+  "ai_endpoint": "http://192.168.1.138:1234/v1/chat/completions",
+  "ai_model": "gemma-4-31B-it",
+  "ai_temperature": 0.2
+}

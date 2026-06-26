@@ -1,0 +1,16 @@
+curl http://192.168.1.138:1234/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer none" \
+  -d '{
+    "model": "gemma-4-12b-it-aeon-abliterated-k4",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a helpful assistant."
+      },
+      {
+        "role": "user",
+        "content": "Hello! Give me a one-sentence motivation boost."
+      }
+    ]
+  }'

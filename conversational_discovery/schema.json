@@ -1,0 +1,293 @@
+{
+  "schema_version": "1.0",
+  "product_name": "Conversational Discovery",
+  "enough_to_continue": {
+    "critical_fields": [
+      "business_intent",
+      "current_asset_or_capability",
+      "target_customer_guess",
+      "business_mode_guess"
+    ],
+    "minimum_completed": 4
+  },
+  "output_card": {
+    "sections": [
+      "what_they_have",
+      "what_they_seem_to_want",
+      "mode_assessment",
+      "missing_unknowns",
+      "adjacent_opportunities"
+    ]
+  },
+  "fields": [
+    {
+      "key": "business_intent",
+      "type": "text",
+      "question": "What are you trying to build, revive, or turn into a business?",
+      "criteria": "Clear signal about the user's intended business or offer direction.",
+      "importance": "critical",
+      "applies_when": [
+        "all"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "current_asset_or_capability",
+      "type": "text",
+      "question": "What do you already have that we can start from?",
+      "criteria": "Signals existing assets, skills, code, audience, inventory, or working material.",
+      "importance": "critical",
+      "applies_when": [
+        "all"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "business_mode_guess",
+      "type": "multi_select",
+      "options": [
+        "digital",
+        "service",
+        "physical_product"
+      ],
+      "question": "Which business modes seem to apply here? You can choose more than one.",
+      "criteria": "Captures one or more likely business modes and allows hybrid cases.",
+      "importance": "critical",
+      "applies_when": [
+        "all"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "problem_or_value",
+      "type": "text",
+      "question": "What problem does it solve, or what value does it create?",
+      "criteria": "Shows the main value proposition or problem being addressed.",
+      "importance": "useful",
+      "applies_when": [
+        "all"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "target_customer_guess",
+      "type": "text",
+      "question": "Who seems like the likely buyer, user, or beneficiary?",
+      "criteria": "Identifies the most likely target customer or audience.",
+      "importance": "critical",
+      "applies_when": [
+        "all"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "proof_or_signal",
+      "type": "text",
+      "question": "What evidence, traction, repeat demand, or prior work do you already have?",
+      "criteria": "Captures any proof that the idea has momentum or an existing signal.",
+      "importance": "useful",
+      "applies_when": [
+        "all"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "stage_of_readiness",
+      "type": "single_select",
+      "options": [
+        "idea",
+        "restart",
+        "side_project",
+        "active_business"
+      ],
+      "question": "Where does this sit today: idea, restart, side project, or active business?",
+      "criteria": "Shows how mature or immediate the opportunity is.",
+      "importance": "useful",
+      "applies_when": [
+        "all"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "time_available",
+      "type": "single_select",
+      "options": [
+        "1-2 hours",
+        "3-5 hours",
+        "5-10 hours",
+        "10+ hours"
+      ],
+      "question": "How much time can you commit each week?",
+      "criteria": "Captures the user's available weekly time budget.",
+      "importance": "useful",
+      "applies_when": [
+        "all"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "constraints",
+      "type": "text",
+      "question": "Are there any money, team, delivery, licensing, inventory, or other constraints we should respect?",
+      "criteria": "Identifies important limits or guardrails for the idea.",
+      "importance": "useful",
+      "applies_when": [
+        "all"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "software_or_content_type",
+      "type": "text",
+      "question": "If this includes a digital offer, what kind of software, content, or digital product is it?",
+      "criteria": "Describes the digital offer type when digital mode is active.",
+      "importance": "optional",
+      "applies_when": [
+        "digital"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "build_status",
+      "type": "single_select",
+      "options": [
+        "idea",
+        "validating",
+        "partial_build",
+        "launched"
+      ],
+      "question": "For the digital side, what is the build status right now?",
+      "criteria": "Captures how far along the digital asset is.",
+      "importance": "optional",
+      "applies_when": [
+        "digital"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "distribution_channel",
+      "type": "text",
+      "question": "How would people find or receive the digital offer?",
+      "criteria": "Identifies the main distribution channel for the digital component.",
+      "importance": "optional",
+      "applies_when": [
+        "digital"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "recurring_or_one_time",
+      "type": "single_select",
+      "options": [
+        "recurring",
+        "one_time",
+        "hybrid"
+      ],
+      "question": "Is the digital side recurring, one-time, or a hybrid?",
+      "criteria": "Clarifies the revenue shape for the digital component.",
+      "importance": "optional",
+      "applies_when": [
+        "digital"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "service_type",
+      "type": "text",
+      "question": "If this includes a service, what service is it?",
+      "criteria": "Describes the core service offer.",
+      "importance": "optional",
+      "applies_when": [
+        "service"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "service_area",
+      "type": "text",
+      "question": "What area, market, or niche does the service cover?",
+      "criteria": "Identifies the service area or service niche.",
+      "importance": "optional",
+      "applies_when": [
+        "service"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "delivery_capacity",
+      "type": "text",
+      "question": "How much of this service can you realistically deliver?",
+      "criteria": "Shows service capacity, staffing, or throughput limits.",
+      "importance": "optional",
+      "applies_when": [
+        "service"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "local_or_remote",
+      "type": "single_select",
+      "options": [
+        "local",
+        "remote",
+        "hybrid"
+      ],
+      "question": "Is the service local, remote, or hybrid?",
+      "criteria": "Indicates the delivery geography for the service component.",
+      "importance": "optional",
+      "applies_when": [
+        "service"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "product_type",
+      "type": "text",
+      "question": "If this includes a physical product, what kind of product is it?",
+      "criteria": "Describes the physical product concept.",
+      "importance": "optional",
+      "applies_when": [
+        "physical_product"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "inventory_or_make_to_order",
+      "type": "single_select",
+      "options": [
+        "inventory",
+        "make_to_order",
+        "hybrid"
+      ],
+      "question": "Will the physical product be stocked, made to order, or hybrid?",
+      "criteria": "Clarifies the production and fulfillment model.",
+      "importance": "optional",
+      "applies_when": [
+        "physical_product"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "supplier_or_material_status",
+      "type": "text",
+      "question": "What do you already know about suppliers, sourcing, or materials?",
+      "criteria": "Captures supply chain readiness for the physical product component.",
+      "importance": "optional",
+      "applies_when": [
+        "physical_product"
+      ],
+      "allow_inference": true
+    },
+    {
+      "key": "fulfillment_complexity",
+      "type": "text",
+      "question": "What does fulfillment, packaging, shipping, or handling look like?",
+      "criteria": "Identifies the delivery and fulfillment complexity for physical products.",
+      "importance": "optional",
+      "applies_when": [
+        "physical_product"
+      ],
+      "allow_inference": true
+    }
+  ]
+}
