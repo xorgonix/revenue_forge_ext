@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -154,6 +155,7 @@ type ChatResponse struct {
 }
 
 var (
+	appRoot             string
 	appSettings         AppConfig
 	activeSchema        DiscoverySchema
 	fieldIndex          map[string]SchemaField
@@ -164,8 +166,30 @@ var (
 	stateMu             sync.Mutex
 )
 
+func resolveAppRoot() string {
+	candidates := []string{
+		filepath.Join("conversational_discovery"),
+		".",
+	}
+	for _, candidate := range candidates {
+		if _, err := os.Stat(filepath.Join(candidate, "app_config.json")); err == nil {
+			if _, err := os.Stat(filepath.Join(candidate, "schema.json")); err == nil {
+				return candidate
+			}
+		}
+	}
+	return "."
+}
+
+func discoveryFilePath(name string) string {
+	if strings.TrimSpace(appRoot) == "" {
+		appRoot = resolveAppRoot()
+	}
+	return filepath.Join(appRoot, name)
+}
+
 func loadConfig() {
-	file, err := os.ReadFile("app_config.json")
+	file, err := os.ReadFile(discoveryFilePath("app_config.json"))
 	if err != nil {
 		log.Fatalf("failed to read app_config.json: %v", err)
 	}
@@ -205,7 +229,7 @@ func bootstrapStateLocked() {
 }
 
 func loadSchema() {
-	file, err := os.ReadFile("schema.json")
+	file, err := os.ReadFile(discoveryFilePath("schema.json"))
 	if err != nil {
 		log.Fatalf("failed to read schema.json: %v", err)
 	}
@@ -1491,13 +1515,14 @@ func handleChat(c echo.Context) error {
 }
 
 func main() {
+	appRoot = resolveAppRoot()
 	loadConfig()
 	loadSchema()
 
 	e := echo.New()
 	e.Use(middleware.Logger())
 	e.Use(middleware.Recover())
-	e.Static("/", ".")
+	e.Static("/", appRoot)
 	e.POST("/chat", handleChat)
 
 	port := strings.TrimSpace(appSettings.Server.Port)
@@ -1506,3 +1531,4 @@ func main() {
 		log.Fatal(err)
 	}
 }
+
