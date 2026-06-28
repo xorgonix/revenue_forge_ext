@@ -82,8 +82,8 @@ type SessionState struct {
 type TurnTrace struct {
 	TurnID             string   `json:"turn_id"`
 	UserMessage        string   `json:"user_message"`
-	ExtractionPrompt    string   `json:"extraction_prompt"`
-	ExtractionResponse  string   `json:"extraction_response"`
+	ExtractionPrompt   string   `json:"extraction_prompt"`
+	ExtractionResponse string   `json:"extraction_response"`
 	FieldsChanged      []string `json:"fields_changed"`
 	OpenCriticalFields []string `json:"open_critical_fields"`
 	ReadinessAfterTurn bool     `json:"readiness_after_turn"`
@@ -139,19 +139,19 @@ type OutputCard struct {
 }
 
 type ChatResponse struct {
-	BotMessage      string                  `json:"bot_message"`
-	Schema          DiscoverySchema         `json:"schema"`
+	BotMessage      string                    `json:"bot_message"`
+	Schema          DiscoverySchema           `json:"schema"`
 	Extraction      map[string]ExtractedField `json:"extraction"`
-	IsComplete      bool                    `json:"is_complete"`
-	CurrentFieldKey string                  `json:"current_field_key"`
-	ActiveModes     []string                `json:"active_modes"`
-	OutputCard      OutputCard              `json:"output_card"`
-	CompletedFields []string                `json:"completed_fields"`
-	MissingUnknowns []string                `json:"missing_unknowns"`
-	ReadinessReason string                  `json:"readiness_reason"`
-	Session         SessionState           `json:"session"`
-	FieldStates     map[string]FieldRuntime `json:"field_states"`
-	Trace           TurnTrace               `json:"trace"`
+	IsComplete      bool                      `json:"is_complete"`
+	CurrentFieldKey string                    `json:"current_field_key"`
+	ActiveModes     []string                  `json:"active_modes"`
+	OutputCard      OutputCard                `json:"output_card"`
+	CompletedFields []string                  `json:"completed_fields"`
+	MissingUnknowns []string                  `json:"missing_unknowns"`
+	ReadinessReason string                    `json:"readiness_reason"`
+	Session         SessionState              `json:"session"`
+	FieldStates     map[string]FieldRuntime   `json:"field_states"`
+	Trace           TurnTrace                 `json:"trace"`
 }
 
 var (
@@ -209,10 +209,10 @@ func bootstrapStateLocked() {
 		fieldIndex[field.Key] = field
 		currentExtraction[field.Key] = ExtractedField{}
 		fieldStates[field.Key] = FieldRuntime{
-			Key:        field.Key,
-			Status:     "unknown",
-			Confidence: "low",
-			Applicable: fieldApplies(field, nil),
+			Key:         field.Key,
+			Status:      "unknown",
+			Confidence:  "low",
+			Applicable:  fieldApplies(field, nil),
 			SourceTurns: []int{},
 		}
 	}
@@ -1385,7 +1385,7 @@ func completionMessage() string {
 	return "We have enough signal to synthesize the discovery card. I have summarized the case on the right."
 }
 
-func processMessage(userMessage string) (ChatResponse, error) {
+func processMessageLegacy(userMessage string) (ChatResponse, error) {
 	stateMu.Lock()
 	if userMessage != "__INIT__" {
 		sessionState.TurnCount++
@@ -1531,4 +1531,3 @@ func main() {
 		log.Fatal(err)
 	}
 }
-
