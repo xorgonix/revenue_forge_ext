@@ -18,6 +18,21 @@ func Setup(app core.App) error {
 	if err := createStageOutputsCollection(app); err != nil {
 		return err
 	}
+	if err := createRunsCollection(app); err != nil {
+		return fmt.Errorf("failed to setup runs collection: %w", err)
+	}
+	if err := createStageVersionsCollection(app); err != nil {
+		return fmt.Errorf("failed to setup stage_versions collection: %w", err)
+	}
+	if err := createResearchItemsCollection(app); err != nil {
+		return fmt.Errorf("failed to setup research_items collection: %w", err)
+	}
+	if err := createPanelMessagesCollection(app); err != nil {
+		return fmt.Errorf("failed to setup panel_messages collection: %w", err)
+	}
+	if err := migrateLegacyData(app); err != nil {
+		return fmt.Errorf("failed to migrate legacy data: %w", err)
+	}
 	return nil
 }
 
@@ -334,5 +349,228 @@ func normalizePrimaryModeFromStream(stream string) string {
 	default:
 		return "digital"
 	}
+}
+
+func createRunsCollection(app core.App) error {
+	existing, _ := app.FindCollectionByNameOrId("runs")
+	if existing != nil {
+		return nil
+	}
+
+	projectsCol, err := app.FindCollectionByNameOrId("projects")
+	if err != nil {
+		return err
+	}
+
+	c := core.NewBaseCollection("runs")
+
+	c.ViewRule = types.Pointer("")
+	c.CreateRule = types.Pointer("")
+	c.UpdateRule = types.Pointer("")
+	c.DeleteRule = types.Pointer("")
+
+	c.Fields.Add(&core.RelationField{Name: "project_id", Required: true, MaxSelect: 1, CascadeDelete: true, CollectionId: projectsCol.Id})
+	c.Fields.Add(&core.NumberField{Name: "run_number", Required: true})
+	c.Fields.Add(&core.SelectField{Name: "status", Values: []string{"panel_review", "running_research", "running_stages", "editing", "complete"}})
+	c.Fields.Add(&core.NumberField{Name: "panel_score"})
+	c.Fields.Add(&core.TextField{Name: "panel_impression_markdown", Max: 50000})
+	c.Fields.Add(&core.JSONField{Name: "panel_verdict_json", MaxSize: 100000})
+	c.Fields.Add(&core.TextField{Name: "panel_instructions_markdown", Max: 200000})
+	c.Fields.Add(&core.JSONField{Name: "panel_transcript_json", MaxSize: 500000})
+	c.Fields.Add(&core.TextField{Name: "operator_notes_snapshot", Max: 50000})
+	c.Fields.Add(&core.TextField{Name: "operator_strategy_notes_snapshot", Max: 50000})
+	c.Fields.Add(&core.TextField{Name: "operator_constraints_snapshot", Max: 50000})
+	c.Fields.Add(&core.JSONField{Name: "active_modes_snapshot", MaxSize: 2000})
+	c.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+	c.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
+
+	return app.Save(c)
+}
+
+func createStageVersionsCollection(app core.App) error {
+	existing, _ := app.FindCollectionByNameOrId("stage_versions")
+	if existing != nil {
+		return nil
+	}
+
+	projectsCol, err := app.FindCollectionByNameOrId("projects")
+	if err != nil {
+		return err
+	}
+
+	runsCol, err := app.FindCollectionByNameOrId("runs")
+	if err != nil {
+		return err
+	}
+
+	c := core.NewBaseCollection("stage_versions")
+
+	c.ViewRule = types.Pointer("")
+	c.CreateRule = types.Pointer("")
+	c.UpdateRule = types.Pointer("")
+	c.DeleteRule = types.Pointer("")
+
+	c.Fields.Add(&core.RelationField{Name: "project_id", Required: true, MaxSelect: 1, CascadeDelete: true, CollectionId: projectsCol.Id})
+	c.Fields.Add(&core.RelationField{Name: "run_id", Required: true, MaxSelect: 1, CascadeDelete: true, CollectionId: runsCol.Id})
+	c.Fields.Add(&core.TextField{Name: "stage_name", Required: true, Max: 100})
+	c.Fields.Add(&core.NumberField{Name: "stage_order", Required: true})
+	c.Fields.Add(&core.BoolField{Name: "regenerate"})
+	c.Fields.Add(&core.TextField{Name: "prompt_used", Max: 200000})
+	c.Fields.Add(&core.TextField{Name: "input_used", Max: 200000})
+	c.Fields.Add(&core.TextField{Name: "ai_output_markdown", Max: 200000})
+	c.Fields.Add(&core.TextField{Name: "operator_edited_output", Max: 200000})
+	c.Fields.Add(&core.TextField{Name: "formatted_output", Max: 200000})
+	c.Fields.Add(&core.TextField{Name: "spun_output", Max: 200000})
+	c.Fields.Add(&core.TextField{Name: "operator_notes", Max: 50000})
+	c.Fields.Add(&core.SelectField{Name: "status", Values: []string{"pending", "running", "complete", "edited", "formatted", "spun"}})
+	c.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+	c.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
+
+	return app.Save(c)
+}
+
+func createResearchItemsCollection(app core.App) error {
+	existing, _ := app.FindCollectionByNameOrId("research_items")
+	if existing != nil {
+		return nil
+	}
+
+	projectsCol, err := app.FindCollectionByNameOrId("projects")
+	if err != nil {
+		return err
+	}
+
+	runsCol, err := app.FindCollectionByNameOrId("runs")
+	if err != nil {
+		return err
+	}
+
+	c := core.NewBaseCollection("research_items")
+
+	c.ViewRule = types.Pointer("")
+	c.CreateRule = types.Pointer("")
+	c.UpdateRule = types.Pointer("")
+	c.DeleteRule = types.Pointer("")
+
+	c.Fields.Add(&core.RelationField{Name: "project_id", Required: true, MaxSelect: 1, CascadeDelete: true, CollectionId: projectsCol.Id})
+	c.Fields.Add(&core.RelationField{Name: "run_id", Required: true, MaxSelect: 1, CascadeDelete: true, CollectionId: runsCol.Id})
+	c.Fields.Add(&core.TextField{Name: "stage_name", Max: 100})
+	c.Fields.Add(&core.TextField{Name: "question", Max: 50000})
+	c.Fields.Add(&core.TextField{Name: "result_markdown", Max: 200000})
+	c.Fields.Add(&core.SelectField{Name: "source_type", Values: []string{"ai_generated", "reddit_scrape", "manual"}})
+	c.Fields.Add(&core.TextField{Name: "prompt_used", Max: 200000})
+	c.Fields.Add(&core.SelectField{Name: "status", Values: []string{"pending", "running", "complete", "failed"}})
+	c.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+	c.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
+
+	return app.Save(c)
+}
+
+func createPanelMessagesCollection(app core.App) error {
+	existing, _ := app.FindCollectionByNameOrId("panel_messages")
+	if existing != nil {
+		return nil
+	}
+
+	projectsCol, err := app.FindCollectionByNameOrId("projects")
+	if err != nil {
+		return err
+	}
+
+	runsCol, err := app.FindCollectionByNameOrId("runs")
+	if err != nil {
+		return err
+	}
+
+	c := core.NewBaseCollection("panel_messages")
+
+	c.ViewRule = types.Pointer("")
+	c.CreateRule = types.Pointer("")
+	c.UpdateRule = types.Pointer("")
+	c.DeleteRule = types.Pointer("")
+
+	c.Fields.Add(&core.RelationField{Name: "project_id", Required: true, MaxSelect: 1, CascadeDelete: true, CollectionId: projectsCol.Id})
+	c.Fields.Add(&core.RelationField{Name: "run_id", Required: true, MaxSelect: 1, CascadeDelete: true, CollectionId: runsCol.Id})
+	c.Fields.Add(&core.TextField{Name: "persona_name", Max: 100})
+	c.Fields.Add(&core.SelectField{Name: "role", Values: []string{"panel_member", "user", "system"}})
+	c.Fields.Add(&core.TextField{Name: "content", Max: 100000})
+	c.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+
+	return app.Save(c)
+}
+
+func migrateLegacyData(app core.App) error {
+	existing, err := app.FindRecordsByFilter("runs", "id != ''", "", 1, 0)
+	if err != nil || len(existing) > 0 {
+		return nil
+	}
+
+	projectsRecords, err := app.FindRecordsByFilter("projects", "id != ''", "", 0, 0)
+	if err != nil {
+		return err
+	}
+
+	runsCol, err := app.FindCollectionByNameOrId("runs")
+	if err != nil {
+		return err
+	}
+
+	stageVersionsCol, err := app.FindCollectionByNameOrId("stage_versions")
+	if err != nil {
+		return err
+	}
+
+	researchItemsCol, err := app.FindCollectionByNameOrId("research_items")
+	if err != nil {
+		return err
+	}
+
+	for _, project := range projectsRecords {
+		run := core.NewRecord(runsCol)
+		run.Set("project_id", project.Id)
+		run.Set("run_number", 1)
+		run.Set("status", "complete")
+		if err := app.Save(run); err != nil {
+			return fmt.Errorf("failed to create run for project %s: %w", project.Id, err)
+		}
+
+		stageOutputs, err := app.FindRecordsByFilter("stage_outputs", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": project.Id})
+		if err == nil {
+			for _, so := range stageOutputs {
+				sv := core.NewRecord(stageVersionsCol)
+				sv.Set("project_id", project.Id)
+				sv.Set("run_id", run.Id)
+				sv.Set("stage_name", so.GetString("stage_name"))
+				sv.Set("stage_order", so.GetInt("stage_order"))
+				sv.Set("regenerate", false)
+				sv.Set("prompt_used", so.GetString("prompt_used"))
+				sv.Set("input_used", so.GetString("input_used"))
+				sv.Set("ai_output_markdown", so.GetString("ai_output_markdown"))
+				sv.Set("operator_edited_output", so.GetString("operator_edited_output"))
+				sv.Set("operator_notes", so.GetString("operator_notes"))
+				sv.Set("status", "complete")
+				if err := app.Save(sv); err != nil {
+					return fmt.Errorf("failed to migrate stage output: %w", err)
+				}
+			}
+		}
+
+		dossier := project.GetString("research_dossier_json")
+		if dossier != "" {
+			ri := core.NewRecord(researchItemsCol)
+			ri.Set("project_id", project.Id)
+			ri.Set("run_id", run.Id)
+			ri.Set("stage_name", "")
+			ri.Set("question", "Legacy research dossier")
+			ri.Set("result_markdown", dossier)
+			ri.Set("source_type", "ai_generated")
+			ri.Set("status", "complete")
+			if err := app.Save(ri); err != nil {
+				return fmt.Errorf("failed to migrate research dossier: %w", err)
+			}
+		}
+	}
+
+	return nil
 }
 
