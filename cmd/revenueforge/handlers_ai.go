@@ -636,6 +636,134 @@ func handleRunAll(e *core.RequestEvent) error {
 	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#stage-final_synthesis", id, runId))
 }
 
+func handleFormatStage(e *core.RequestEvent) error {
+	return editStageWithLLM(e, "format", formatEditorPrompt, "formatted_output", 0.3)
+}
+
+func handleSpinStage(e *core.RequestEvent) error {
+	return editStageWithLLM(e, "spin", contentEditorPrompt, "spun_output", 0.7)
+}
+
+func handleEditAllStages(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	runId := e.Request.URL.Query().Get("run")
+
+	stages, _ := e.App.FindRecordsByFilter("stage_versions", "project_id = {:pid} && run_id = {:rid}", "stage_order", 100, 0, map[string]any{"pid": id, "rid": runId})
+	for _, sv := range stages {
+		raw := sv.GetString("operator_edited_output")
+		if raw == "" {
+			raw = sv.GetString("ai_output_markdown")
+		}
+		if raw == "" {
+			continue
+		}
+
+		formatted, err := callLLM(formatEditorPrompt, raw, 0.3, 4000)
+		if err == nil && formatted != "" {
+			sv.Set("formatted_output", formatted)
+		}
+
+		input := formatted
+		if input == "" {
+			input = raw
+		}
+
+		spun, err := callLLM(contentEditorPrompt, input, 0.7, 4000)
+		if err == nil && spun != "" {
+			sv.Set("spun_output", spun)
+		}
+
+		sv.Set("status", "spun")
+		e.App.Save(sv)
+	}
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s", id, runId))
+}
+
+func editStageWithLLM(e *core.RequestEvent, editorType, systemPrompt, outputField string, temperature float64) error {
+	id := e.Request.PathValue("id")
+	stage := e.Request.PathValue("stage")
+	runId := e.Request.URL.Query().Get("run")
+
+	existing, err := e.App.FindRecordsByFilter(
+		"stage_versions",
+		"project_id = {:pid} && run_id = {:rid} && stage_name = {:stage}",
+		"", 1, 0,
+		map[string]any{"pid": id, "rid": runId, "stage": stage},
+	)
+	if err != nil || len(existing) == 0 {
+		return e.NotFoundError("stage output not found", nil)
+	}
+
+	sv := existing[0]
+	raw := sv.GetString("operator_edited_output")
+	if raw == "" {
+		raw = sv.GetString("ai_output_markdown")
+	}
+	if raw == "" {
+		return e.BadRequestError("no output to edit", nil)
+	}
+
+	result, err := callLLM(systemPrompt, raw, temperature, 4000)
+	if err != nil {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, runId, url.QueryEscape(editorType+" edit failed: "+err.Error())))
+	}
+
+	sv.Set(outputField, result)
+	if err := e.App.Save(sv); err != nil {
+		return e.InternalServerError("failed to save " + editorType + " edit", err)
+	}
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#stage-%s", id, runId, stage))
+}
+
+func callLLM(systemPrompt, userInput string, temperature float64, maxTokens int) (string, error) {
+	cfg := loadConfig()
+
+	body, _ := json.Marshal(map[string]any{
+		"model":       cfg.LLMProvider.ModelName,
+		"temperature": temperature,
+		"max_tokens":  maxTokens,
+		"messages": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": userInput},
+		},
+	})
+
+	client := &http.Client{Timeout: 5 * time.Minute}
+
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			time.Sleep(2 * time.Second)
+		}
+
+		resp, err := client.Post(cfg.LLMProvider.BaseURL, "application/json", strings.NewReader(string(body)))
+		if err != nil {
+			lastErr = fmt.Errorf("LLM request failed: %w", err)
+			continue
+		}
+		respBody, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		var result struct {
+			Choices []struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(respBody, &result); err != nil || len(result.Choices) == 0 {
+			lastErr = fmt.Errorf("failed to parse LLM response")
+			continue
+		}
+
+		return result.Choices[0].Message.Content, nil
+	}
+
+	return "", lastErr
+}
+
 func handleEditStageOutput(e *core.RequestEvent) error {
 	id := e.Request.PathValue("id")
 	stage := e.Request.PathValue("stage")

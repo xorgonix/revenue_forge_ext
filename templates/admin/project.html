@@ -322,6 +322,9 @@
                         <form method="POST" action="/admin/projects/{{.Id}}/run-all?run={{.RunId}}" style="display:inline">
                             <button type="submit" class="btn btn-secondary btn-sm">Run All Stages</button>
                         </form>
+                        <form method="POST" action="/admin/projects/{{.Id}}/edit-all?run={{.RunId}}" style="display:inline">
+                            <button type="submit" class="btn btn-outline btn-sm">Edit All</button>
+                        </form>
                     </div>
                 </div>
                 <div class="space-y-4">
@@ -341,6 +344,12 @@
                             <div class="flex gap-1">
                                 {{if .HasOutput}}
                                 <button type="button" onclick="showPreview('{{.Key}}')" class="btn btn-xs btn-ghost">Preview</button>
+                                <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/format?run={{$.RunId}}" style="display:inline">
+                                    <button type="submit" class="btn btn-xs btn-outline">Fmt</button>
+                                </form>
+                                <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/spin?run={{$.RunId}}" style="display:inline">
+                                    <button type="submit" class="btn btn-xs btn-outline">Spn</button>
+                                </form>
                                 {{end}}
                                 <form method="POST" action="/admin/projects/{{$.Id}}/run-stage/{{.Key}}?run={{$.RunId}}" style="display:inline">
                                     <button type="submit" class="btn btn-xs btn-primary">
