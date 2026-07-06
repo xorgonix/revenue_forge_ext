@@ -32,3 +32,22 @@ Desktop.ini
 # Environment files
 .env
 .env.local
+
+# Go build cache
+.gocache/
+
+# History files
+.history/
+.history-files/
+
+# Temp files
+.tmp/
+
+# Build artifacts
+revenue_forge.zip
+allfiles.txt
+full_description.txt
+server.txt
+server_err.txt
+server_out.txt
+collect_go_files.sh
