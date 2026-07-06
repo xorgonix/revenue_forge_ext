@@ -278,10 +278,17 @@
                 <div class="space-y-3">
                     {{range .ResearchItems}}
                     <div class="border rounded-lg p-3">
-                        <div class="flex items-center gap-2 mb-1">
-                            <span class="badge badge-xs {{if eq .Status "complete"}}badge-success{{else if eq .Status "failed"}}badge-error{{else}}badge-warning{{end}}">{{.Status}}</span>
-                            <span class="badge badge-xs badge-ghost">{{.SourceType}}</span>
-                            {{if .StageName}}<span class="text-xs text-base-content/50">→ {{.StageName}}</span>{{end}}
+                        <div class="flex items-center justify-between mb-1">
+                            <div class="flex items-center gap-2">
+                                <span class="badge badge-xs {{if eq .Status "complete"}}badge-success{{else if eq .Status "failed"}}badge-error{{else}}badge-warning{{end}}">{{.Status}}</span>
+                                <span class="badge badge-xs badge-ghost">{{.SourceType}}</span>
+                                {{if .StageName}}<span class="text-xs text-base-content/50">→ {{.StageName}}</span>{{end}}
+                            </div>
+                            {{if ne .Status "complete"}}
+                            <form method="POST" action="/admin/projects/{{$.Id}}/run-research-item/{{.Id}}" style="display:inline">
+                                <button type="submit" class="btn btn-xs btn-accent">Run</button>
+                            </form>
+                            {{end}}
                         </div>
                         <p class="text-sm font-medium mb-2">{{.Question}}</p>
                         {{if .Result}}

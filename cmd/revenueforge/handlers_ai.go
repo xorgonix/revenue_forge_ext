@@ -1459,7 +1459,130 @@ func handlePanelFinalize(e *core.RequestEvent) error {
 	run.Set("status", "complete")
 	e.App.Save(run)
 
+	parsePanelResearchIntoItems(e.App, id, runId, verdict)
+
 	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#panel-card", id, runId))
+}
+
+func parsePanelResearchIntoItems(app core.App, projectId, runId, verdict string) {
+	idx := strings.Index(verdict, "## RESEARCH REQUIRED")
+	if idx < 0 {
+		return
+	}
+	section := verdict[idx:]
+	endIdx := strings.Index(section, "\n## ")
+	if endIdx > 0 {
+		section = section[:endIdx]
+	}
+
+	collection, _ := app.FindCollectionByNameOrId("research_items")
+	lines := strings.Split(section, "\n")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "- Q:") {
+			continue
+		}
+		rest := strings.TrimPrefix(line, "- Q:")
+		parts := strings.Split(rest, "|")
+		if len(parts) < 1 {
+			continue
+		}
+		question := strings.TrimSpace(parts[0])
+		if question == "" {
+			continue
+		}
+
+		stageName := ""
+		if len(parts) > 1 {
+			stageName = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(parts[1]), "STAGE:"))
+		}
+
+		rec := core.NewRecord(collection)
+		rec.Set("project_id", projectId)
+		rec.Set("run_id", runId)
+		rec.Set("stage_name", stageName)
+		rec.Set("question", question)
+		rec.Set("source_type", "ai_generated")
+		rec.Set("status", "pending")
+		app.Save(rec)
+	}
+}
+
+func handleRunResearchItem(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	itemId := e.Request.PathValue("itemId")
+
+	item, err := e.App.FindRecordById("research_items", itemId)
+	if err != nil {
+		return e.NotFoundError("research item not found", err)
+	}
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	runId := item.GetString("run_id")
+
+	cfg := loadConfig()
+	intakeJSONBytes, _ := json.MarshalIndent(makeIntakeJSON(record), "", "  ")
+
+	researchPrompt := fmt.Sprintf(`## Prospect Intake Data\n\n`+"```json\n%s\n```\n\n"+`## Research Question\n\n%s\n\nReturn your findings in exhaustive detail. Use markdown tables where appropriate.`, string(intakeJSONBytes), item.GetString("question"))
+
+	body, _ := json.Marshal(map[string]any{
+		"model":       cfg.LLMProvider.ModelName,
+		"temperature": 0.5,
+		"messages": []map[string]string{
+			{"role": "system", "content": researcherSystemPrompt},
+			{"role": "user", "content": researchPrompt},
+		},
+	})
+
+	client := &http.Client{Timeout: 8 * time.Minute}
+
+	var lastErr error
+	var resultText string
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			time.Sleep(2 * time.Second)
+		}
+
+		resp, err := client.Post(cfg.LLMProvider.BaseURL, "application/json", strings.NewReader(string(body)))
+		if err != nil {
+			lastErr = fmt.Errorf("AI request failed: %w", err)
+			continue
+		}
+		respBody, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		var aiResult struct {
+			Choices []struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(respBody, &aiResult); err != nil || len(aiResult.Choices) == 0 {
+			lastErr = fmt.Errorf("failed to parse AI response")
+			continue
+		}
+
+		resultText = aiResult.Choices[0].Message.Content
+		lastErr = nil
+		break
+	}
+
+	if lastErr != nil {
+		resultText = fmt.Sprintf("*AI call failed: %v*", lastErr)
+		item.Set("status", "failed")
+	} else {
+		item.Set("status", "complete")
+	}
+
+	item.Set("result_markdown", resultText)
+	e.App.Save(item)
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#research-card", id, runId))
 }
 
 func extractField(text, prefix string) string {

@@ -35,6 +35,7 @@ func setupRoutes(se *core.ServeEvent) {
 	r.POST("/admin/projects/{id}/toggle-regenerate/{stage}", handleToggleRegenerate).BindFunc(requireAuth)
 	r.POST("/admin/projects/{id}/run-all", handleRunAll).BindFunc(requireAuth)
 	r.POST("/admin/projects/{id}/run-research", handleRunResearch).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/run-research-item/{itemId}", handleRunResearchItem).BindFunc(requireAuth)
 	r.POST("/admin/projects/{id}/stage/{stage}/edit", handleEditStageOutput).BindFunc(requireAuth)
 	r.GET("/admin/projects/{id}/report", handleReport).BindFunc(requireAuth)
 	r.POST("/admin/projects/{id}/report", handleSaveReport).BindFunc(requireAuth)
