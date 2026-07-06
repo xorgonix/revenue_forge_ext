@@ -16,6 +16,8 @@ func setupRoutes(se *core.ServeEvent) {
 	r.GET("/thanks", handleThanks)
 	r.GET("/help", handleHelp)
 	r.POST("/api/generate-service-intake", handleGenerateServiceIntake)
+	r.POST("/api/generate-digital-intake", handleGenerateDigitalIntake)
+	r.POST("/api/generate-product-intake", handleGenerateProductIntake)
 
 	// Auth pages
 	r.GET("/login", handleLoginPage)

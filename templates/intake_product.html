@@ -1,0 +1,376 @@
+{{define "title"}}Revenue Forge — Physical Product Intake{{end}}
+{{define "body"}}
+<div class="max-w-3xl mx-auto">
+    <div class="text-center mb-8">
+        <h1 class="text-4xl font-bold mb-4">Making or selling physical products? Let's map it out.</h1>
+        <p class="text-base-content/70">
+            Tell us about your product, materials, manufacturing, and supply chain. Revenue Forge will generate a Physical Product Launch Blueprint with buyer profiles, pricing strategy, distribution paths, and a 30-day launch plan.
+        </p>
+    </div>
+
+    <form method="POST" action="/intake" class="space-y-6">
+        <input type="hidden" name="business_stream" value="physical_product" />
+
+        <div class="card bg-base-100 border border-dashed border-primary/40 shadow-sm" id="ai-generate-card">
+            <div class="card-body p-4">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                        <h3 class="font-bold text-sm">✨ AI Quick-Fill</h3>
+                        <p class="text-xs text-base-content/50">Let AI invent a realistic physical product business to populate the form.</p>
+                    </div>
+                    <button type="button" id="ai-generate-btn" class="btn btn-primary btn-sm" onclick="startAIGenerate()">Generate with AI</button>
+                    <button type="button" id="ai-generating-btn" class="btn btn-primary btn-sm hidden" disabled>
+                        <span class="loading loading-spinner loading-xs"></span> Generating...
+                    </button>
+                </div>
+                <div id="ai-direction-row" class="hidden mt-3 flex gap-2">
+                    <input type="text" id="ai-direction" class="input input-bordered input-sm flex-1" placeholder="e.g. 'handmade soy candles in Denver' or 'D2C premium dog treats' or leave empty for a surprise" />
+                    <button type="button" class="btn btn-accent btn-sm" onclick="doAIGenerate()">Go</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="cancelAIGenerate()">Cancel</button>
+                </div>
+            </div>
+        </div>
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Contact</legend>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="input w-full">
+                        <span class="label">Name</span>
+                        <input type="text" name="prospect_name" required maxlength="200" placeholder="Your name" data-max="200" oninput="updateCounter(this)" />
+                    </label>
+                    <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="prospect_name">200</span> remaining</span>
+                </div>
+                <div>
+                    <label class="input w-full">
+                        <span class="label">Email</span>
+                        <input type="email" name="prospect_email" required placeholder="your@email.com" />
+                    </label>
+                </div>
+            </div>
+            <div class="mt-4">
+                <label class="input w-full">
+                    <span class="label">Product / Brand Name</span>
+                    <input type="text" name="project_title" required maxlength="300" placeholder="Give your product a short name" data-max="300" oninput="updateCounter(this)" />
+                </label>
+                <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="project_title">300</span> remaining</span>
+            </div>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Business Foundation Description</legend>
+            <p class="label text-base-content/50 mb-2">Describe your physical product in detail. What is it, how is it made, what materials?</p>
+            <textarea name="asset_description" maxlength="32000" class="textarea w-full h-32" placeholder="e.g. Handmade resin and reclaimed wood coffee tables. Live-edge wood slabs sourced from local sawmills, combined with clear epoxy resin pours. Available in 5 wood species and 10 resin colors. Each table takes 2 weeks to produce." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="asset_description">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Product Type</legend>
+            <p class="label text-base-content/50">Select all that apply.</p>
+            <div class="grid grid-cols-2 md:grid-cols-3 gap-2">
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="custom_apparel" class="checkbox checkbox-sm" />
+                    <span class="label-text">Custom Apparel</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="physical_inventory" class="checkbox checkbox-sm" />
+                    <span class="label-text">Physical Inventory</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="manufacturing" class="checkbox checkbox-sm" />
+                    <span class="label-text">Manufactured Goods</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="handmade_goods" class="checkbox checkbox-sm" />
+                    <span class="label-text">Handmade Goods</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="method" class="checkbox checkbox-sm" />
+                    <span class="label-text">Process / method</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="notes" class="checkbox checkbox-sm" />
+                    <span class="label-text">Production notes</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="research" class="checkbox checkbox-sm" />
+                    <span class="label-text">Market research</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="idea" class="checkbox checkbox-sm" />
+                    <span class="label-text">Product idea</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="other" class="checkbox checkbox-sm" />
+                    <span class="label-text">Other</span>
+                </label>
+            </div>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">COGS &amp; Suppliers</legend>
+            <p class="label text-base-content/50 mb-2">Cost of goods sold, supplier details, material costs per unit.</p>
+            <textarea name="cogs_suppliers" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Wood slabs from Austin Hardwoods ($60-120/table), resin from TotalBoat ($45/gallon, 2 gallons/table), steel legs from local fabricator ($40/set). Total materials: ~$160-250/table." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="cogs_suppliers">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Manufacturing Process</legend>
+            <p class="label text-base-content/50 mb-2">Walk through how the product is made. Include time, steps, and capacity.</p>
+            <textarea name="manufacturing_process" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. 1. Select and dry wood slabs (2 days). 2. Build mold and pour first resin layer (1 day). 3. Cure 48 hours. 4. Pour second layer (1 day). 5. Cure 48 hours. 6. Sand and finish (1 day). 7. Attach legs (1 day). Total: ~2 weeks. Can produce 3 tables in parallel." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="manufacturing_process">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Equipment &amp; Overhead</legend>
+            <p class="label text-base-content/50 mb-2">What equipment, workspace, or fixed costs are involved?</p>
+            <textarea name="equipment_overhead" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Garage workshop, table saw ($600), orbital sander ($150), resin molds ($200), PPE and ventilation ($300). Ongoing: sandpaper ($30/mo), finish ($40/mo), electricity ($50/mo)" data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="equipment_overhead">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Background</legend>
+            <p class="label text-base-content/50 mb-2">How did this product or skill come about?</p>
+            <textarea name="asset_origin" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Started as a hobby making tables for friends. Word spread and now getting 3-4 requests per month." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="asset_origin">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Possible Buyers</legend>
+            <p class="label text-base-content/50 mb-2">Who would buy this product? Be specific.</p>
+            <textarea name="who_might_care" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Homeowners furnishing new homes, interior designers sourcing statement pieces, boutique furniture stores, high-end AirBnB hosts, offices wanting reception furniture" data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="who_might_care">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Existing Track Record</legend>
+            <p class="label text-base-content/50 mb-2">Any sales, interest, or proof that people want this?</p>
+            <textarea name="existing_proof" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Sold 8 tables to friends and family at $800-1200. 3 people on waitlist. Instagram posts get 100+ likes and DMs asking how to buy." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="existing_proof">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Target Shopper / Visual Audience</legend>
+            <p class="label text-base-content/50 mb-2">Who follows or would see this product visually? Instagram, Pinterest, markets?</p>
+            <textarea name="current_audience" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. 800 Instagram followers in home decor niche, 200 Pinterest monthly views, spot at local weekend craft market, email list of 50 past inquiries" data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="current_audience">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Blockers</legend>
+            <p class="label text-base-content/50 mb-2">What's stopping you from scaling or launching?</p>
+            <textarea name="current_blockers" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Can't produce fast enough, unsure how to ship large items, don't know where to sell online, worried about pricing, need better photos" data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="current_blockers">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Previous Attempts</legend>
+            <p class="label text-base-content/50 mb-2">Have you tried to sell this before? What happened?</p>
+            <textarea name="previous_attempts" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Listed on Facebook Marketplace (sold 2), posted on Instagram (got DMs but no orders), brought samples to a craft fair (sold 3, made $2400)" data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="previous_attempts">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Time and Energy</legend>
+            <select name="time_available" class="select">
+                <option value="" disabled selected>Select time available</option>
+                <option value="1-2">1-2 hours/week</option>
+                <option value="3-5">3-5 hours/week</option>
+                <option value="5-10">5-10 hours/week</option>
+                <option value="10+">10+ hours/week</option>
+            </select>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Preferred Revenue / Sales Model</legend>
+            <p class="label text-base-content/50">Select up to 8 that interest you.</p>
+            <div class="grid grid-cols-2 gap-2">
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="retail_d2c" class="checkbox checkbox-sm" />
+                    <span class="label-text">Direct to Consumer (D2C)</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="wholesale" class="checkbox checkbox-sm" />
+                    <span class="label-text">Wholesale / B2B</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="subscription_box" class="checkbox checkbox-sm" />
+                    <span class="label-text">Subscription Box</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="digital_product" class="checkbox checkbox-sm" />
+                    <span class="label-text">Digital companion product</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="licensing" class="checkbox checkbox-sm" />
+                    <span class="label-text">Licensing / royalties</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="not_sure" class="checkbox checkbox-sm" />
+                    <span class="label-text">Not sure yet</span>
+                </label>
+            </div>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Urgency</legend>
+            <select name="urgency" class="select">
+                <option value="" disabled selected>Select urgency</option>
+                <option value="curious">Curious</option>
+                <option value="test_soon">I want to test this soon</option>
+                <option value="need_quickly">I need revenue quickly</option>
+                <option value="act_immediately">I am ready to act immediately</option>
+            </select>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">File Uploads (Optional)</legend>
+            <p class="label text-base-content/50">PDF, TXT, Markdown, DOCX, CSV, screenshots/images, ZIP</p>
+            <input type="file" name="uploaded_files" multiple accept=".pdf,.txt,.md,.docx,.csv,.png,.jpg,.jpeg,.zip" class="file-input" />
+        </fieldset>
+
+        <div class="text-center">
+            <button type="submit" class="btn btn-primary btn-lg">Submit Intake</button>
+        </div>
+    </form>
+</div>
+
+<script>
+function updateCounter(el) {
+    var name = el.name;
+    var max = parseInt(el.dataset.max) || 0;
+    var remaining = max - el.value.length;
+    var counter = document.querySelector('[data-counter="' + name + '"]');
+    if (counter) {
+        counter.textContent = remaining.toLocaleString();
+        counter.className = remaining < 0 ? 'text-error' : remaining < 100 ? 'text-warning' : '';
+    }
+}
+
+document.querySelector('form').addEventListener('submit', function(e) {
+    var assetTypes = document.querySelectorAll('input[name="asset_type"]:checked');
+    if (assetTypes.length > 14) {
+        e.preventDefault();
+        alert('You can select up to 14 product types. You selected ' + assetTypes.length + '.');
+        return false;
+    }
+    var revenueModels = document.querySelectorAll('input[name="preferred_revenue_model"]:checked');
+    if (revenueModels.length > 8) {
+        e.preventDefault();
+        alert('You can select up to 8 revenue models. You selected ' + revenueModels.length + '.');
+        return false;
+    }
+});
+
+function startAIGenerate() {
+    document.getElementById('ai-generate-btn').classList.add('hidden');
+    document.getElementById('ai-direction-row').classList.remove('hidden');
+    document.getElementById('ai-direction').focus();
+}
+
+function cancelAIGenerate() {
+    document.getElementById('ai-direction-row').classList.add('hidden');
+    document.getElementById('ai-generate-btn').classList.remove('hidden');
+    document.getElementById('ai-direction').value = '';
+}
+
+async function doAIGenerate() {
+    var btn = document.getElementById('ai-generating-btn');
+    var row = document.getElementById('ai-direction-row');
+    btn.classList.remove('hidden');
+    row.querySelectorAll('button,input').forEach(function(el) { el.disabled = true; });
+
+    var direction = document.getElementById('ai-direction').value.trim();
+
+    try {
+        var resp = await fetch('/api/generate-product-intake', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ direction: direction })
+        });
+        if (!resp.ok) throw new Error('API error ' + resp.status);
+        var data = await resp.json();
+        populateForm(data);
+        row.classList.add('hidden');
+        document.getElementById('ai-direction').value = '';
+        document.getElementById('ai-generate-card').querySelector('p').textContent = 'AI has populated the form. Edit anything before submitting.';
+    } catch (e) {
+        alert('Generation failed: ' + e.message);
+    }
+
+    btn.classList.add('hidden');
+    document.getElementById('ai-generate-btn').classList.remove('hidden');
+    row.classList.add('hidden');
+    row.querySelectorAll('button,input').forEach(function(el) { el.disabled = false; });
+}
+
+function populateForm(data) {
+    setField('prospect_name', data.prospect_name);
+    setField('prospect_email', generateEmail(data.prospect_name));
+    setField('project_title', data.project_title);
+    setField('asset_description', data.asset_description);
+    setFieldCommaString('asset_origin', data.asset_origin);
+    setFieldCommaString('who_might_care', data.who_might_care);
+    setFieldCommaString('existing_proof', data.existing_proof);
+    setFieldCommaString('current_audience', data.current_audience);
+    setFieldCommaString('cogs_suppliers', data.cogs_suppliers);
+    setFieldCommaString('manufacturing_process', data.manufacturing_process);
+    setFieldCommaString('equipment_overhead', data.equipment_overhead);
+    setFieldCommaString('current_blockers', data.current_blockers);
+    setFieldCommaString('previous_attempts', data.previous_attempts);
+    setSelect('time_available', data.time_available);
+    setCheckboxes('asset_type', data.asset_type);
+    setCheckboxes('preferred_revenue_model', data.preferred_revenue_model);
+    setSelect('urgency', data.urgency);
+
+    document.querySelectorAll('textarea[data-max], input[data-max]').forEach(function(el) {
+        updateCounter(el);
+    });
+
+    document.querySelector('form').scrollIntoView({ behavior: 'smooth' });
+}
+
+function setField(name, value) {
+    var el = document.querySelector('[name="' + name + '"]');
+    if (el && value) {
+        el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+}
+
+function setFieldCommaString(name, value) {
+    if (typeof value === 'string' && value.trim()) {
+        setField(name, value.trim());
+    } else if (Array.isArray(value)) {
+        setField(name, value.join(', '));
+    }
+}
+
+function setSelect(name, value) {
+    var el = document.querySelector('select[name="' + name + '"]');
+    if (el && value) {
+        var options = Array.from(el.options);
+        var match = options.find(function(o) { return o.value === value; });
+        if (match) {
+            el.value = value;
+        } else {
+            var imatch = options.find(function(o) { return o.value.toLowerCase() === value.toLowerCase(); });
+            if (imatch) el.value = imatch.value;
+        }
+    }
+}
+
+function setCheckboxes(name, values) {
+    if (!values) return;
+    var arr = Array.isArray(values) ? values : [values];
+    document.querySelectorAll('input[name="' + name + '"]').forEach(function(cb) {
+        cb.checked = arr.some(function(v) { return v.toLowerCase() === cb.value.toLowerCase(); });
+    });
+}
+
+function generateEmail(name) {
+    if (!name) return 'demo@example.com';
+    var parts = name.toLowerCase().replace(/[^a-z ]/g, '').split(/\s+/);
+    return (parts[0] || 'demo') + '.' + (parts[1] || 'user') + '@example.com';
+}
+</script>
+{{end}}

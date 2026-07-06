@@ -311,3 +311,135 @@ Vary the service type, location, and financials every time. Use different cities
 
 	return e.JSON(http.StatusOK, json.RawMessage(content))
 }
+
+func handleGenerateDigitalIntake(e *core.RequestEvent) error {
+	var req struct {
+		Direction string `json:"direction"`
+	}
+	if err := json.NewDecoder(e.Request.Body).Decode(&req); err != nil {
+		return e.BadRequestError("invalid JSON", err)
+	}
+
+	direction := strings.TrimSpace(req.Direction)
+	if direction == "" {
+		direction = "any kind of knowledge work, digital asset, or online business"
+	}
+	cfg := loadConfig()
+
+	systemPrompt := `You are a creative business idea generator. Invent ONE realistic, specific digital asset or knowledge-based business based on the user's direction. Make it feel like a real person describing their actual situation. Vary the asset type, industry, and person's background each time.
+
+Respond with EXACTLY this JSON — no other text:
+
+{
+  "prospect_name": "Full Name",
+  "project_title": "Catchy Project Name - Short Tagline",
+  "asset_description": "3-5 detailed sentences describing the digital asset, format, quantity, and commercial potential.",
+  "asset_type": ["one or more of: course, scripts, code, method, notes, newsletter, deck, spreadsheet, SOPs, research, idea, half_built_app, expertise, other"],
+  "asset_origin": "2-3 sentences about how they built this. Years of experience, previous jobs, what triggered creating it.",
+  "who_might_care": "3-4 specific buyer types. Real professions, industries, companies.",
+  "existing_proof": "Realistic evidence. Downloads, clients, revenue if stated, testimonials, results.",
+  "current_audience": "Email subscribers, Twitter followers, LinkedIn connections, community members. Be specific with numbers.",
+  "current_blockers": "2-3 specific blockers. Overthinking? Not packaged? Unsure of pricing? Fear of selling?",
+  "previous_attempts": "1-3 things they tried with realistic outcomes.",
+  "time_available": "one of: 1-2, 3-5, 5-10, 10+",
+  "preferred_revenue_model": ["one or more of: consulting, productized_service, digital_product, course, subscription, saas, licensing, not_sure"],
+  "urgency": "one of: curious, test_soon, need_quickly, act_immediately"
+}
+
+Vary the asset type, person's background, and industry every time. Make it specific and feel real.`
+
+	return generateIntakeFromLLM(cfg, systemPrompt, direction, e)
+}
+
+func handleGenerateProductIntake(e *core.RequestEvent) error {
+	var req struct {
+		Direction string `json:"direction"`
+	}
+	if err := json.NewDecoder(e.Request.Body).Decode(&req); err != nil {
+		return e.BadRequestError("invalid JSON", err)
+	}
+
+	direction := strings.TrimSpace(req.Direction)
+	if direction == "" {
+		direction = "any kind of physical product or handmade goods business"
+	}
+	cfg := loadConfig()
+
+	systemPrompt := `You are a creative business idea generator. Invent ONE realistic, specific physical product business based on the user's direction. Make it feel like a real maker describing their actual product. Be concrete with materials, costs, and process.
+
+Respond with EXACTLY this JSON — no other text:
+
+{
+  "prospect_name": "Full Name",
+  "project_title": "Product Brand Name - Short Tagline",
+  "asset_description": "3-5 detailed sentences describing the product, what it's made of, how it's unique, and its production scale.",
+  "asset_type": ["one or more of: custom_apparel, physical_inventory, manufacturing, handmade_goods, research, idea, other"],
+  "asset_origin": "2-3 sentences about how they started making this. Hobby? Pandemic project? Saw a gap in the market?",
+  "who_might_care": "3-4 specific buyer types with demographics and lifestyle details.",
+  "existing_proof": "Realistic track record. Units sold, revenue, market feedback, reviews, waitlist count.",
+  "current_audience": "Instagram followers, Etsy shop stats, Pinterest views, craft fair attendance, email list.",
+  "cogs_suppliers": "Raw materials with real supplier names and unit costs. e.g. 'Bella+Canvas shirts ($4.50/unit), water-based inks ($0.30/print), poly mailers ($0.25 each)'",
+  "manufacturing_process": "Step-by-step production process with time estimates. e.g. '1. Design (2 hrs) 2. Screen prep (1 hr) 3. Print (15 min each) 4. Cure (2 min heat press) 5. QC and fold (5 min each)'",
+  "equipment_overhead": "Equipment list with costs. e.g. '4-color screen press ($800), heat press ($300), exposure unit ($200), inks and screens ($150/mo)'",
+  "current_blockers": "2-3 specific blockers. Can't scale? Shipping costs? Packaging? Photography?",
+  "previous_attempts": "1-3 things they tried with outcomes. e.g. 'Etsy shop (3 sales, high fees), craft fair ($400 revenue), Instagram posts'",
+  "time_available": "one of: 1-2, 3-5, 5-10, 10+",
+  "preferred_revenue_model": ["one or more of: retail_d2c, wholesale, subscription_box, consulting, not_sure"],
+  "urgency": "one of: curious, test_soon, need_quickly, act_immediately"
+}
+
+Vary the product type, materials, and background every time. Use real supplier names and realistic dollar amounts. Make it feel like a real maker's business.`
+
+	return generateIntakeFromLLM(cfg, systemPrompt, direction, e)
+}
+
+func generateIntakeFromLLM(cfg *Config, systemPrompt, direction string, e *core.RequestEvent) error {
+	body, _ := json.Marshal(map[string]any{
+		"model":       cfg.LLMProvider.ModelName,
+		"temperature": 1.0,
+		"max_tokens":  2000,
+		"messages": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": fmt.Sprintf("Generate a business based on this direction: %s", direction)},
+		},
+	})
+
+	client := &http.Client{Timeout: 2 * time.Minute}
+	resp, err := client.Post(cfg.LLMProvider.BaseURL, "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return e.InternalServerError("AI request failed", err)
+	}
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil || len(result.Choices) == 0 {
+		return e.InternalServerError("AI response invalid", nil)
+	}
+
+	content := result.Choices[0].Message.Content
+	if idx := strings.Index(content, "```json"); idx >= 0 {
+		start := idx + len("```json")
+		if end := strings.Index(content[start:], "```"); end >= 0 {
+			content = strings.TrimSpace(content[start : start+end])
+		}
+	} else if idx := strings.Index(content, "```"); idx >= 0 {
+		start := idx + len("```")
+		if end := strings.Index(content[start:], "```"); end >= 0 {
+			content = strings.TrimSpace(content[start : start+end])
+		}
+	}
+	if start := strings.Index(content, "{"); start >= 0 {
+		if end := strings.LastIndex(content, "}"); end > start {
+			content = content[start : end+1]
+		}
+	}
+
+	return e.JSON(http.StatusOK, json.RawMessage(content))
+}
