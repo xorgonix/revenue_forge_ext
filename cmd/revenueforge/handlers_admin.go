@@ -44,6 +44,7 @@ func handleAdminProjects(e *core.RequestEvent) error {
 		PrimaryMode   string
 		StageProgress string
 		LatestRunId   string
+		PanelRunId    string
 		RunCount      int
 		Created       string
 	}
@@ -57,8 +58,15 @@ func handleAdminProjects(e *core.RequestEvent) error {
 		runs, _ := e.App.FindRecordsByFilter("runs", "project_id = {:pid}", "-created", 100, 0, map[string]any{"pid": r.Id})
 		runCount := len(runs)
 		latestRunId := ""
+		panelRunId := ""
 		if runCount > 0 {
 			latestRunId = runs[0].Id
+			for _, run := range runs {
+				if run.GetString("panel_transcript_json") != "" {
+					panelRunId = run.Id
+					break
+				}
+			}
 		}
 
 		created := r.GetString("created")
@@ -78,6 +86,7 @@ func handleAdminProjects(e *core.RequestEvent) error {
 			PrimaryMode:   projectPrimaryMode(r),
 			StageProgress: progress,
 			LatestRunId:   latestRunId,
+			PanelRunId:    panelRunId,
 			RunCount:      runCount,
 			Created:       created,
 		})

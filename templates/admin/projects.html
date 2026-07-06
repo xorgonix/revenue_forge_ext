@@ -83,7 +83,12 @@
                             {{else}}-{{end}}
                         </td>
                         <td>
+                            <div class="flex gap-1">
                             <a href="/admin/projects/{{.Id}}{{if .LatestRunId}}?run={{.LatestRunId}}{{end}}" class="btn btn-sm btn-ghost">Open</a>
+                            {{if .PanelRunId}}
+                            <a href="/admin/projects/{{.Id}}?run={{.PanelRunId}}#panel-card" class="btn btn-sm btn-ghost" title="Go to panel discussion">🎭</a>
+                            {{end}}
+                            </div>
                         </td>
                     </tr>
                     {{else}}
