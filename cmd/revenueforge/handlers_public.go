@@ -2,7 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 )
@@ -213,4 +217,97 @@ func truncateText(s string, max int) string {
 		return s
 	}
 	return s[:max]
+}
+
+func handleGenerateServiceIntake(e *core.RequestEvent) error {
+	var req struct {
+		Direction string `json:"direction"`
+	}
+	if err := json.NewDecoder(e.Request.Body).Decode(&req); err != nil {
+		return e.BadRequestError("invalid JSON", err)
+	}
+
+	direction := strings.TrimSpace(req.Direction)
+	if direction == "" {
+		direction = "any kind of local service business"
+	}
+
+	cfg := loadConfig()
+
+	systemPrompt := `You are a creative business idea generator. Invent ONE realistic, specific local service business based on the user's direction. Make it feel like a real person describing their actual business. Be detailed and concrete. Include real dollar amounts, real neighborhood names if a city is mentioned, and realistic numbers. Make each generation different from typical examples — avoid cliches like "mobile detailing" or "lawn care" unless explicitly asked.
+
+Respond with EXACTLY this JSON structure — no other text, no markdown wrapping:
+
+{
+  "prospect_name": "Full Name",
+  "project_title": "Business Name - Short Tagline",
+  "asset_description": "A detailed 3-5 sentence description of the service. Include what they do, their process, their equipment, their capacity. Be specific.",
+  "asset_type": ["one or more of: mobile_service, brick_and_mortar, method, SOPs, expertise, notes, research, idea, other"],
+  "service_area": "Specific service area. Name actual cities, neighborhoods, radius. e.g. '25 mile radius around Portland, OR. Focus on Northeast and Southeast neighborhoods.'",
+  "equipment_overhead": "Equipment, vehicles, ongoing costs with real dollar amounts. e.g. 'Service van ($22k used), equipment ($3,500), insurance ($375/mo), fuel ($250/mo), supplies ($200/mo)'",
+  "licenses_certifications": "Required licenses, insurance, certifications. Be specific to the trade and location.",
+  "asset_origin": "2-3 sentences about how they got into this. Years of experience, previous employment, what motivated them to go independent.",
+  "who_might_care": "3-4 specific client types. Name real demographics, local businesses, industries.",
+  "existing_proof": "Realistic track record. Number of clients, reviews, revenue if stated, specific results.",
+  "current_audience": "Local network — chambers, Facebook groups, referral partners, Google reviews count, Instagram followers if applicable.",
+  "current_blockers": "2-3 specific, realistic blockers. What is actually holding them back from growth.",
+  "previous_attempts": "1-3 things they tried with realistic results. e.g. 'Ran Facebook ads ($200, got 4 leads, 1 converted)'",
+  "time_available": "one of: 1-2, 3-5, 5-10, 10+",
+  "preferred_revenue_model": ["one or more of: consulting, productized_service, local_service_contract, maintenance_retainer, subscription, not_sure"],
+  "urgency": "one of: curious, test_soon, need_quickly, act_immediately"
+}
+
+Vary the service type, location, and financials every time. Use different cities, different trades, different equipment. Make it feel like a real person's business.`
+
+	body, _ := json.Marshal(map[string]any{
+		"model":       cfg.LLMProvider.ModelName,
+		"temperature": 1.0,
+		"max_tokens":  2000,
+		"messages": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": fmt.Sprintf("Generate a local service business based on this direction: %s", direction)},
+		},
+	})
+
+	client := &http.Client{Timeout: 2 * time.Minute}
+	resp, err := client.Post(cfg.LLMProvider.BaseURL, "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return e.InternalServerError("AI request failed", err)
+	}
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil || len(result.Choices) == 0 {
+		return e.InternalServerError("AI response invalid", nil)
+	}
+
+	content := result.Choices[0].Message.Content
+
+	// Extract JSON from markdown code blocks if present
+	if idx := strings.Index(content, "```json"); idx >= 0 {
+		start := idx + len("```json")
+		if end := strings.Index(content[start:], "```"); end >= 0 {
+			content = strings.TrimSpace(content[start : start+end])
+		}
+	} else if idx := strings.Index(content, "```"); idx >= 0 {
+		start := idx + len("```")
+		if end := strings.Index(content[start:], "```"); end >= 0 {
+			content = strings.TrimSpace(content[start : start+end])
+		}
+	}
+	// Also strip any leading/trailing non-JSON
+	if start := strings.Index(content, "{"); start >= 0 {
+		if end := strings.LastIndex(content, "}"); end > start {
+			content = content[start : end+1]
+		}
+	}
+
+	return e.JSON(http.StatusOK, json.RawMessage(content))
 }
