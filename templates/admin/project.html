@@ -183,6 +183,18 @@
     </div>
 
     <div class="lg:col-span-2 space-y-6">
+        {{if not .PanelMessages}}
+        <div class="card bg-base-100 shadow-sm border-2 border-primary/30">
+            <div class="card-body text-center p-4">
+                <p class="text-sm text-base-content/70 mb-3">Have the panel of 5 experts debate the viability of this submission before generating strategy.</p>
+                <div>
+                    <form method="POST" action="/admin/projects/{{.Id}}/convene-panel?run={{.RunId}}" style="display:inline">
+                        <button type="submit" class="btn btn-primary btn-lg">🎭 Convene Panel</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+        {{end}}
         <div class="card bg-base-100 shadow-sm">
             <div class="card-body">
                 <h2 class="card-title text-lg">Operator Notes</h2>
@@ -233,21 +245,6 @@
             <div class="card-body">
                 <div class="flex items-center justify-between mb-4">
                     <h2 class="card-title text-lg">🎭 The Panel</h2>
-                    <div class="flex gap-2">
-                        {{if not .PanelMessages}}
-                        <form method="POST" action="/admin/projects/{{.Id}}/convene-panel?run={{.RunId}}" style="display:inline">
-                            <button type="submit" class="btn btn-primary btn-sm">Convene Panel</button>
-                        </form>
-                        {{else}}
-                        <form method="POST" action="/admin/projects/{{.Id}}/panel-finalize?run={{.RunId}}" style="display:inline">
-                            <button type="submit" class="btn btn-warning btn-sm">Finalize Panel</button>
-                        </form>
-                        <form method="POST" action="/admin/projects/{{.Id}}/panel-reconvene?run={{.RunId}}" style="display:inline">
-                            <button type="submit" class="btn btn-accent btn-sm font-bold">Reconvene — Review All Outputs</button>
-                        </form>
-                        <p class="text-xs text-base-content/50 mt-2">Reconvene sends all stage outputs + research findings back to the panel for a final verdict with next steps, marketing recommendations, and readiness assessment.</p>
-                        {{end}}
-                    </div>
                 </div>
 
                 {{if .PanelMessages}}
