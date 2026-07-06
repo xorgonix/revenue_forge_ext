@@ -322,9 +322,7 @@
                         <form method="POST" action="/admin/projects/{{.Id}}/run-research?run={{.RunId}}" style="display:inline">
                             <button type="submit" class="btn btn-accent btn-sm">Run Deep Research</button>
                         </form>
-                        <form method="POST" action="/admin/projects/{{.Id}}/run-all?run={{.RunId}}" style="display:inline">
-                            <button type="submit" class="btn btn-secondary btn-sm">Run All Stages</button>
-                        </form>
+                        <button type="button" class="btn btn-secondary btn-sm btn-run-all-stream">Run All Stages</button>
                         <form method="POST" action="/admin/projects/{{.Id}}/edit-all?run={{.RunId}}" style="display:inline">
                             <button type="submit" class="btn btn-outline btn-sm">Edit All</button>
                         </form>
@@ -345,22 +343,19 @@
                                 {{end}}
                             </div>
                             <div class="flex gap-1">
-                                {{if .HasOutput}}
-                                <button type="button" onclick="showPreview('{{.Key}}')" class="btn btn-xs btn-ghost">Preview</button>
-                                <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/format?run={{$.RunId}}" style="display:inline">
-                                    <button type="submit" class="btn btn-xs btn-outline">Fmt</button>
-                                </form>
-                                <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/spin?run={{$.RunId}}" style="display:inline">
-                                    <button type="submit" class="btn btn-xs btn-outline">Spn</button>
-                                </form>
-                                {{end}}
-                                <form method="POST" action="/admin/projects/{{$.Id}}/run-stage/{{.Key}}?run={{$.RunId}}" style="display:inline">
-                                    <button type="submit" class="btn btn-xs btn-primary">
-                                        {{if .HasOutput}}Re-run{{else}}Run{{end}}
-                                    </button>
-                                </form>
+                                <div class="stage-controls {{if not .HasOutput}}hidden{{end}} flex gap-1">
+                                    <button type="button" onclick="showPreview('{{.Key}}')" class="btn btn-xs btn-ghost">Preview</button>
+                                    <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/format?run={{$.RunId}}" style="display:inline">
+                                        <button type="submit" class="btn btn-xs btn-outline">Fmt</button>
+                                    </form>
+                                    <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/spin?run={{$.RunId}}" style="display:inline">
+                                        <button type="submit" class="btn btn-xs btn-outline">Spn</button>
+                                    </form>
+                                </div>
+                                <button type="button" class="btn btn-xs btn-primary btn-run-stream" data-stage="{{.Key}}">{{if .HasOutput}}Re-run{{else}}Run{{end}}</button>
                             </div>
                         </div>
+                        <div class="stage-loading {{if .HasOutput}}hidden{{end}} mb-2"></div>
                         {{if .HasOutput}}
                         <textarea class="hidden" id="stage-md-{{.Key}}">{{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}</textarea>
                         <div class="stage-output text-sm text-base-content/70 max-h-60 overflow-y-auto mb-2" id="stage-{{.Key}}-output"></div>
@@ -381,7 +376,7 @@
                             </form>
                         </details>
                         {{else}}
-                        <div class="text-sm text-base-content/50 italic">Not yet generated.</div>
+                        <div class="not-yet-generated text-sm text-base-content/50 italic">Not yet generated.</div>
                         {{end}}
                     </div>
                     {{end}}
@@ -549,6 +544,154 @@ function showTab(tab) {
     document.getElementById('tab-prior').classList.toggle('hidden', tab !== 'prior');
     document.getElementById('tab-prompt').classList.toggle('hidden', tab !== 'prompt');
 }
+
+function streamRunAll() {
+    var runId = new URLSearchParams(window.location.search).get('run') || '{{.RunId}}';
+    var url = '/admin/projects/{{.Id}}/run-all-stream?run=' + runId;
+
+    var stages = document.querySelectorAll('[id^="stage-"]');
+    stages.forEach(function(el) {
+        var key = el.id.replace('stage-', '');
+        if (!key.match(/^[a-z_]+$/)) return;
+        var loadingEl = el.querySelector('.stage-loading');
+        if (loadingEl) loadingEl.classList.add('hidden');
+        var outputEl = el.querySelector('.stage-output');
+        if (outputEl) outputEl.innerHTML = '';
+    });
+
+    var evtSource = new EventSource(url);
+
+    evtSource.addEventListener('stage_started', function(e) {
+        var data = JSON.parse(e.data);
+        var card = document.getElementById('stage-' + data.key);
+        if (!card) return;
+        var loading = card.querySelector('.stage-loading');
+        if (loading) {
+            loading.classList.remove('hidden');
+            loading.innerHTML = '<div class="flex items-center gap-2 text-sm text-base-content/50"><span class="loading loading-spinner loading-xs text-primary"></span> Generating ' + data.name + '...</div>';
+        }
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    evtSource.addEventListener('stage_skipped', function(e) {
+        var data = JSON.parse(e.data);
+        var card = document.getElementById('stage-' + data.key);
+        if (!card) return;
+        var loading = card.querySelector('.stage-loading');
+        if (loading) {
+            loading.classList.remove('hidden');
+            loading.innerHTML = '<div class="text-sm text-base-content/40 italic">Already complete — skipped</div>';
+        }
+    });
+
+    evtSource.addEventListener('stage_completed', function(e) {
+        var data = JSON.parse(e.data);
+        var card = document.getElementById('stage-' + data.key);
+        if (!card) return;
+        var loading = card.querySelector('.stage-loading');
+        if (loading) loading.classList.add('hidden');
+
+        var output = card.querySelector('.stage-output');
+        if (output && data.output) {
+            output.innerHTML = marked.parse(data.output);
+        }
+
+        var mdTextarea = document.getElementById('stage-md-' + data.key);
+        if (mdTextarea) mdTextarea.value = data.output || '';
+
+        var notYet = card.querySelector('.not-yet-generated');
+        if (notYet) notYet.remove();
+
+        // Show the regenerate + preview + edit controls
+        var controls = card.querySelector('.stage-controls');
+        if (controls) controls.classList.remove('hidden');
+    });
+
+    evtSource.addEventListener('stage_error', function(e) {
+        var data = JSON.parse(e.data);
+        var card = document.getElementById('stage-' + data.key);
+        if (!card) return;
+        var loading = card.querySelector('.stage-loading');
+        if (loading) {
+            loading.classList.remove('hidden');
+            loading.innerHTML = '<div class="text-sm text-error">Error: ' + (data.error || 'Unknown') + '</div>';
+        }
+    });
+
+    evtSource.addEventListener('all_complete', function(e) {
+        var data = JSON.parse(e.data);
+        evtSource.close();
+        if (data.url) window.location = data.url;
+    });
+
+    evtSource.addEventListener('all_error', function(e) {
+        evtSource.close();
+    });
+
+    evtSource.onerror = function() {
+        evtSource.close();
+    };
+}
+
+function streamRunStage(stageKey) {
+    var runId = new URLSearchParams(window.location.search).get('run') || '{{.RunId}}';
+    var url = '/admin/projects/{{.Id}}/run-stage-stream/' + stageKey + '?run=' + runId;
+
+    var card = document.getElementById('stage-' + stageKey);
+    if (!card) return;
+    var loading = card.querySelector('.stage-loading');
+    if (loading) {
+        loading.classList.remove('hidden');
+        loading.innerHTML = '<div class="flex items-center gap-2 text-sm text-base-content/50"><span class="loading loading-spinner loading-xs text-primary"></span> Generating...</div>';
+    }
+
+    var evtSource = new EventSource(url);
+
+    evtSource.addEventListener('stage_completed', function(e) {
+        var data = JSON.parse(e.data);
+        evtSource.close();
+
+        var output = card.querySelector('.stage-output');
+        if (output && data.output) {
+            output.innerHTML = marked.parse(data.output);
+        }
+
+        var mdTextarea = document.getElementById('stage-md-' + data.key);
+        if (mdTextarea) mdTextarea.value = data.output || '';
+
+        var notYet = card.querySelector('.not-yet-generated');
+        if (notYet) notYet.remove();
+
+        var controls = card.querySelector('.stage-controls');
+        if (controls) controls.classList.remove('hidden');
+
+        var loadingEl = card.querySelector('.stage-loading');
+        if (loadingEl) loadingEl.classList.add('hidden');
+    });
+
+    evtSource.addEventListener('stage_error', function(e) {
+        var data = JSON.parse(e.data);
+        evtSource.close();
+        var loadingEl = card.querySelector('.stage-loading');
+        if (loadingEl) {
+            loadingEl.classList.remove('hidden');
+            loadingEl.innerHTML = '<div class="text-sm text-error">Error: ' + (data.error || 'Unknown') + '</div>';
+        }
+    });
+
+    evtSource.onerror = function() { evtSource.close(); };
+}
+
+document.querySelectorAll('.btn-run-all-stream').forEach(function(btn) {
+    btn.addEventListener('click', function(e) { e.preventDefault(); streamRunAll(); });
+});
+
+document.querySelectorAll('.btn-run-stream').forEach(function(btn) {
+    btn.addEventListener('click', function(e) {
+        e.preventDefault();
+        streamRunStage(this.getAttribute('data-stage'));
+    });
+});
 </script>
 
 <style>

@@ -636,6 +636,217 @@ func handleRunAll(e *core.RequestEvent) error {
 	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#stage-final_synthesis", id, runId))
 }
 
+func handleRunAllStream(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	runId := e.Request.URL.Query().Get("run")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	var run *core.Record
+	if runId != "" {
+		run, err = e.App.FindRecordById("runs", runId)
+		if err != nil || run.GetString("status") == "complete" {
+			runId = ""
+		}
+	}
+
+	if run == nil {
+		run, err = getOrCreateCurrentRun(e.App, id)
+		if err != nil {
+			return e.InternalServerError("failed to create run", err)
+		}
+		runId = run.Id
+		run.Set("operator_notes_snapshot", record.GetString("operator_notes"))
+		run.Set("operator_strategy_notes_snapshot", record.GetString("operator_strategy_notes"))
+		run.Set("operator_constraints_snapshot", record.GetString("operator_constraints"))
+	}
+
+	run.Set("status", "running_stages")
+	e.App.Save(run)
+
+	w := e.Response
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		return e.InternalServerError("streaming not supported", nil)
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	stageOrder := []int{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	stageNames := []string{
+		"asset_extraction", "commercial_interpretation", "buyer_mapping",
+		"revenue_paths", "recommended_offer", "sales_angle",
+		"pricing_risk", "content_outreach", "final_synthesis",
+	}
+	stageLabels := []string{
+		"Foundation Extraction", "Commercial Interpretation", "Buyer Mapping",
+		"Revenue Paths", "Recommended First Offer", "Sales Angle",
+		"Pricing & Risk", "Content & Outreach Plan", "Final Synthesis",
+	}
+
+	primaryMode := projectPrimaryMode(record)
+	if primaryMode == "digital" {
+		stageLabels[0] = "Asset Extraction"
+	}
+
+	for i, order := range stageOrder {
+		stage := stageNames[i]
+
+		existing, _ := e.App.FindRecordsByFilter(
+			"stage_versions",
+			"project_id = {:pid} && run_id = {:rid} && stage_name = {:stage}",
+			"", 1, 0,
+			map[string]any{"pid": id, "rid": runId, "stage": stage},
+		)
+		if len(existing) > 0 {
+			sendSSE(w, flusher, "stage_skipped", map[string]any{"key": stage, "order": order, "name": stageLabels[i]})
+			continue
+		}
+
+		sendSSE(w, flusher, "stage_started", map[string]any{"key": stage, "order": order, "name": stageLabels[i]})
+
+		priorOutputs, _ := e.App.FindRecordsByFilter(
+			"stage_versions",
+			"project_id = {:pid} && run_id = {:rid} && stage_order < {:order}",
+			"stage_order", 100, 0,
+			map[string]any{"pid": id, "rid": runId, "order": order},
+		)
+
+		aiOutput, err := callAI(e.App, stage, record, priorOutputs)
+		if err != nil {
+			sendSSE(w, flusher, "stage_error", map[string]any{"key": stage, "order": order, "error": err.Error()})
+			sendSSE(w, flusher, "all_error", map[string]any{"error": fmt.Sprintf("Failed at stage %s: %s", stage, err.Error())})
+			return nil
+		}
+
+		collection, _ := e.App.FindCollectionByNameOrId("stage_versions")
+		if collection != nil {
+			newRecord := core.NewRecord(collection)
+			newRecord.Set("project_id", id)
+			newRecord.Set("run_id", runId)
+			newRecord.Set("stage_name", stage)
+			newRecord.Set("stage_order", order)
+			newRecord.Set("prompt_used", lastPrompt)
+			newRecord.Set("input_used", lastInput)
+			newRecord.Set("ai_output_markdown", aiOutput)
+			setStageVersionDefaults(newRecord)
+			e.App.Save(newRecord)
+		}
+
+		sendSSE(w, flusher, "stage_completed", map[string]any{
+			"key":    stage,
+			"order":  order,
+			"name":   stageLabels[i],
+			"output": aiOutput,
+		})
+	}
+
+	run.Set("status", "complete")
+	e.App.Save(run)
+
+	if record.GetString("status") == "new" {
+		record.Set("status", "complete")
+		e.App.Save(record)
+	}
+
+	sendSSE(w, flusher, "all_complete", map[string]any{
+		"run_id": runId,
+		"url":    fmt.Sprintf("/admin/projects/%s?run=%s", id, runId),
+	})
+
+	return nil
+}
+
+func sendSSE(w http.ResponseWriter, flusher http.Flusher, event string, data map[string]any) {
+	jsonData, _ := json.Marshal(data)
+	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(jsonData))
+	flusher.Flush()
+}
+
+func handleRunStageStream(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	stage := e.Request.PathValue("stage")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	w := e.Response
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		return e.InternalServerError("streaming not supported", nil)
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	run, err := getOrCreateCurrentRun(e.App, id)
+	if err != nil {
+		return e.InternalServerError("failed to create run", err)
+	}
+
+	stageOrder := getStageOrder(stage)
+	sendSSE(w, flusher, "stage_started", map[string]any{"key": stage, "order": stageOrder})
+
+	existing, _ := e.App.FindRecordsByFilter(
+		"stage_versions",
+		"project_id = {:pid} && run_id = {:rid} && stage_name = {:stage}",
+		"", 1, 0,
+		map[string]any{"pid": id, "rid": run.Id, "stage": stage},
+	)
+	if len(existing) > 0 {
+		e.App.Delete(existing[0])
+	}
+
+	priorOutputs, _ := e.App.FindRecordsByFilter(
+		"stage_versions",
+		"project_id = {:pid} && run_id = {:rid} && stage_order < {:order}",
+		"stage_order", 100, 0,
+		map[string]any{"pid": id, "rid": run.Id, "order": stageOrder},
+	)
+
+	aiOutput, err := callAI(e.App, stage, record, priorOutputs)
+	if err != nil {
+		sendSSE(w, flusher, "stage_error", map[string]any{"key": stage, "error": err.Error()})
+		return nil
+	}
+
+	collection, _ := e.App.FindCollectionByNameOrId("stage_versions")
+	if collection != nil {
+		newRecord := core.NewRecord(collection)
+		newRecord.Set("project_id", id)
+		newRecord.Set("run_id", run.Id)
+		newRecord.Set("stage_name", stage)
+		newRecord.Set("stage_order", stageOrder)
+		newRecord.Set("prompt_used", lastPrompt)
+		newRecord.Set("input_used", lastInput)
+		newRecord.Set("ai_output_markdown", aiOutput)
+		setStageVersionDefaults(newRecord)
+		e.App.Save(newRecord)
+	}
+
+	if record.GetString("status") == "new" {
+		record.Set("status", "reviewing")
+		e.App.Save(record)
+	}
+
+	sendSSE(w, flusher, "stage_completed", map[string]any{
+		"key":    stage,
+		"order":  stageOrder,
+		"output": aiOutput,
+		"run_id": run.Id,
+	})
+
+	return nil
+}
+
 func handleFormatStage(e *core.RequestEvent) error {
 	return editStageWithLLM(e, "format", formatEditorPrompt, "formatted_output", 0.3)
 }
