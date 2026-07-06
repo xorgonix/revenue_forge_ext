@@ -43,6 +43,7 @@
                         <th>Urgency</th>
                         <th>Type</th>
                         <th>Stages</th>
+                        <th>Runs</th>
                         <th></th>
                     </tr>
                 </thead>
@@ -77,7 +78,12 @@
                         <td class="text-sm">{{.AssetType}}</td>
                         <td>{{.StageProgress}}</td>
                         <td>
-                            <a href="/admin/projects/{{.Id}}" class="btn btn-sm btn-ghost">Open</a>
+                            {{if .RunCount}}
+                            <span class="badge badge-sm badge-ghost">{{.RunCount}}</span>
+                            {{else}}-{{end}}
+                        </td>
+                        <td>
+                            <a href="/admin/projects/{{.Id}}{{if .LatestRunId}}?run={{.LatestRunId}}{{end}}" class="btn btn-sm btn-ghost">Open</a>
                         </td>
                     </tr>
                     {{else}}

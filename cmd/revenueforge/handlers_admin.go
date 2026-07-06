@@ -43,6 +43,8 @@ func handleAdminProjects(e *core.RequestEvent) error {
 		Stream        string
 		PrimaryMode   string
 		StageProgress string
+		LatestRunId   string
+		RunCount      int
 		Created       string
 	}
 
@@ -51,6 +53,13 @@ func handleAdminProjects(e *core.RequestEvent) error {
 		stageOutputs, _ := e.App.FindRecordsByFilter("stage_versions", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": r.Id})
 		stageCount := len(stageOutputs)
 		progress := fmt.Sprintf("%d/9", stageCount)
+
+		runs, _ := e.App.FindRecordsByFilter("runs", "project_id = {:pid}", "-created", 100, 0, map[string]any{"pid": r.Id})
+		runCount := len(runs)
+		latestRunId := ""
+		if runCount > 0 {
+			latestRunId = runs[0].Id
+		}
 
 		created := r.GetString("created")
 		if len(created) > 10 {
@@ -68,6 +77,8 @@ func handleAdminProjects(e *core.RequestEvent) error {
 			Stream:        modeSummary(projectActiveModes(r)),
 			PrimaryMode:   projectPrimaryMode(r),
 			StageProgress: progress,
+			LatestRunId:   latestRunId,
+			RunCount:      runCount,
 			Created:       created,
 		})
 	}
