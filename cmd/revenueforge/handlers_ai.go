@@ -146,6 +146,27 @@ func handleAdminProjectDetail(e *core.RequestEvent) error {
 		runList = append(runList, runInfo{Id: r.Id, Number: int(r.GetInt("run_number")), Status: r.GetString("status"), Created: created})
 	}
 
+	researchItems, _ := e.App.FindRecordsByFilter("research_items", "project_id = {:pid} && run_id = {:rid}", "-created", 100, 0, map[string]any{"pid": id, "rid": runId})
+	type researchInfo struct {
+		Id         string
+		StageName  string
+		Question   string
+		Result     string
+		SourceType string
+		Status     string
+	}
+	var researchList []researchInfo
+	for _, ri := range researchItems {
+		researchList = append(researchList, researchInfo{
+			Id:         ri.Id,
+			StageName:  ri.GetString("stage_name"),
+			Question:   ri.GetString("question"),
+			Result:     ri.GetString("result_markdown"),
+			SourceType: ri.GetString("source_type"),
+			Status:     ri.GetString("status"),
+		})
+	}
+
 	type stageInfo struct {
 		Key          string
 		Name         string
@@ -199,15 +220,16 @@ func handleAdminProjectDetail(e *core.RequestEvent) error {
 	}
 
 	return renderTemplateData(e, map[string]any{
-		"Project":     record,
-		"Stages":      allStages,
-		"Id":          id,
-		"RunId":       runId,
-		"Runs":        runList,
-		"Error":       e.Request.URL.Query().Get("error"),
-		"PrimaryMode": primaryMode,
-		"ActiveModes": activeModes,
-		"ModeSummary": modeSummary(activeModes),
+		"Project":        record,
+		"Stages":         allStages,
+		"Id":             id,
+		"RunId":          runId,
+		"Runs":           runList,
+		"ResearchItems":  researchList,
+		"Error":          e.Request.URL.Query().Get("error"),
+		"PrimaryMode":    primaryMode,
+		"ActiveModes":    activeModes,
+		"ModeSummary":    modeSummary(activeModes),
 	}, "layout.html", "admin/project.html")
 }
 
@@ -385,6 +407,33 @@ func extractSection(text, sectionName string) string {
 	return ""
 }
 
+func handleToggleRegenerate(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	stage := e.Request.PathValue("stage")
+	runId := e.Request.URL.Query().Get("run")
+
+	if runId == "" {
+		existing, _ := e.App.FindRecordsByFilter("runs", "project_id = {:pid}", "-created", 1, 0, map[string]any{"pid": id})
+		if len(existing) > 0 {
+			runId = existing[0].Id
+		}
+	}
+
+	existing, _ := e.App.FindRecordsByFilter(
+		"stage_versions",
+		"project_id = {:pid} && run_id = {:rid} && stage_name = {:stage}",
+		"", 1, 0,
+		map[string]any{"pid": id, "rid": runId, "stage": stage},
+	)
+	if len(existing) > 0 {
+		rec := existing[0]
+		rec.Set("regenerate", !rec.GetBool("regenerate"))
+		e.App.Save(rec)
+	}
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s", id, runId))
+}
+
 func handleRunStage(e *core.RequestEvent) error {
 	id := e.Request.PathValue("id")
 	stage := e.Request.PathValue("stage")
@@ -453,20 +502,32 @@ func handleRunStage(e *core.RequestEvent) error {
 
 func handleRunAll(e *core.RequestEvent) error {
 	id := e.Request.PathValue("id")
+	runId := e.Request.URL.Query().Get("run")
 
 	record, err := e.App.FindRecordById("projects", id)
 	if err != nil {
 		return e.NotFoundError("project not found", err)
 	}
 
-	run, err := getOrCreateCurrentRun(e.App, id)
-	if err != nil {
-		return e.InternalServerError("failed to create run", err)
+	var run *core.Record
+	if runId != "" {
+		run, err = e.App.FindRecordById("runs", runId)
+		if err != nil || run.GetString("status") == "complete" {
+			runId = ""
+		}
 	}
 
-	run.Set("operator_notes_snapshot", record.GetString("operator_notes"))
-	run.Set("operator_strategy_notes_snapshot", record.GetString("operator_strategy_notes"))
-	run.Set("operator_constraints_snapshot", record.GetString("operator_constraints"))
+	if run == nil {
+		run, err = getOrCreateCurrentRun(e.App, id)
+		if err != nil {
+			return e.InternalServerError("failed to create run", err)
+		}
+		runId = run.Id
+		run.Set("operator_notes_snapshot", record.GetString("operator_notes"))
+		run.Set("operator_strategy_notes_snapshot", record.GetString("operator_strategy_notes"))
+		run.Set("operator_constraints_snapshot", record.GetString("operator_constraints"))
+	}
+
 	run.Set("status", "running_stages")
 	e.App.Save(run)
 
@@ -484,9 +545,11 @@ func handleRunAll(e *core.RequestEvent) error {
 			"stage_versions",
 			"project_id = {:pid} && run_id = {:rid} && stage_name = {:stage}",
 			"", 1, 0,
-			map[string]any{"pid": id, "rid": run.Id, "stage": stage},
+			map[string]any{"pid": id, "rid": runId, "stage": stage},
 		)
 		if len(existing) > 0 {
+			existing[0].Set("regenerate", false)
+			e.App.Save(existing[0])
 			continue
 		}
 
@@ -494,7 +557,7 @@ func handleRunAll(e *core.RequestEvent) error {
 			"stage_versions",
 			"project_id = {:pid} && run_id = {:rid} && stage_order < {:order}",
 			"stage_order", 100, 0,
-			map[string]any{"pid": id, "rid": run.Id, "order": order},
+			map[string]any{"pid": id, "rid": runId, "order": order},
 		)
 
 		aiOutput, err := callAI(e.App, stage, record, priorOutputs)
@@ -512,7 +575,7 @@ func handleRunAll(e *core.RequestEvent) error {
 		}
 		newRecord := core.NewRecord(collection)
 		newRecord.Set("project_id", id)
-		newRecord.Set("run_id", run.Id)
+		newRecord.Set("run_id", runId)
 		newRecord.Set("stage_name", stage)
 		newRecord.Set("stage_order", order)
 		newRecord.Set("prompt_used", lastPrompt)
@@ -534,7 +597,7 @@ func handleRunAll(e *core.RequestEvent) error {
 		return e.InternalServerError("failed to update project status", err)
 	}
 
-	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#stage-final_synthesis", id, run.Id))
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#stage-final_synthesis", id, runId))
 }
 
 func handleEditStageOutput(e *core.RequestEvent) error {

@@ -224,15 +224,48 @@
             </div>
         </div>
 
+        {{if .ResearchItems}}
+        <div class="card bg-base-100 shadow-sm" id="research-card">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Research</h2>
+                <div class="space-y-3">
+                    {{range .ResearchItems}}
+                    <div class="border rounded-lg p-3">
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="badge badge-xs {{if eq .Status "complete"}}badge-success{{else if eq .Status "failed"}}badge-error{{else}}badge-warning{{end}}">{{.Status}}</span>
+                            <span class="badge badge-xs badge-ghost">{{.SourceType}}</span>
+                            {{if .StageName}}<span class="text-xs text-base-content/50">→ {{.StageName}}</span>{{end}}
+                        </div>
+                        <p class="text-sm font-medium mb-2">{{.Question}}</p>
+                        {{if .Result}}
+                        <div class="research-output text-sm text-base-content/70 max-h-40 overflow-y-auto" id="research-result-{{.Id}}"></div>
+                        <textarea class="hidden" id="research-md-{{.Id}}">{{.Result}}</textarea>
+                        {{end}}
+                    </div>
+                    {{end}}
+                </div>
+            </div>
+        </div>
+        {{end}}
+
         <div class="card bg-base-100 shadow-sm">
             <div class="card-body">
                 <div class="flex items-center justify-between mb-4" id="stages-header">
-                    <h2 class="card-title text-lg">AI Stages</h2>
+                    <div class="flex items-center gap-4">
+                        <h2 class="card-title text-lg">AI Stages</h2>
+                        {{if .Runs}}
+                        <select class="select select-bordered select-sm" onchange="window.location=this.value">
+                            {{range .Runs}}
+                            <option value="/admin/projects/{{$.Id}}?run={{.Id}}" {{if eq .Id $.RunId}}selected{{end}}>Run #{{.Number}} ({{.Status}} — {{.Created}})</option>
+                            {{end}}
+                        </select>
+                        {{end}}
+                    </div>
                     <div class="flex gap-2">
-                        <form method="POST" action="/admin/projects/{{.Id}}/run-research" style="display:inline">
+                        <form method="POST" action="/admin/projects/{{.Id}}/run-research?run={{.RunId}}" style="display:inline">
                             <button type="submit" class="btn btn-accent btn-sm">Run Deep Research</button>
                         </form>
-                        <form method="POST" action="/admin/projects/{{.Id}}/run-all" style="display:inline">
+                        <form method="POST" action="/admin/projects/{{.Id}}/run-all?run={{.RunId}}" style="display:inline">
                             <button type="submit" class="btn btn-secondary btn-sm">Run All Stages</button>
                         </form>
                     </div>
@@ -244,12 +277,18 @@
                             <div class="flex items-center gap-2">
                                 <span class="badge badge-sm">{{.Order}}</span>
                                 <span class="font-medium">{{.Name}}</span>
+                                {{if .HasOutput}}
+                                <label class="flex items-center gap-1 cursor-pointer ml-2" title="Include this stage in Run All">
+                                    <input type="checkbox" class="checkbox checkbox-xs" {{if .Regenerate}}checked{{end}} onchange="toggleRegenerate('{{.Key}}', this.checked)" />
+                                    <span class="text-xs text-base-content/50">Regen</span>
+                                </label>
+                                {{end}}
                             </div>
                             <div class="flex gap-1">
                                 {{if .HasOutput}}
                                 <button type="button" onclick="showPreview('{{.Key}}')" class="btn btn-xs btn-ghost">Preview</button>
                                 {{end}}
-                                <form method="POST" action="/admin/projects/{{$.Id}}/run-stage/{{.Key}}" style="display:inline">
+                                <form method="POST" action="/admin/projects/{{$.Id}}/run-stage/{{.Key}}?run={{$.RunId}}" style="display:inline">
                                     <button type="submit" class="btn btn-xs btn-primary">
                                         {{if .HasOutput}}Re-run{{else}}Run{{end}}
                                     </button>
@@ -261,7 +300,7 @@
                         <div class="stage-output text-sm text-base-content/70 max-h-60 overflow-y-auto mb-2" id="stage-{{.Key}}-output"></div>
                         <details class="text-xs">
                             <summary class="cursor-pointer text-base-content/50">Edit output</summary>
-                            <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/edit" class="mt-2 space-y-2">
+                            <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/edit?run={{$.RunId}}" class="mt-2 space-y-2">
                                 <div class="flex items-center justify-between">
                                     <span class="text-sm font-medium">Edited Output</span>
                                     <span class="text-xs text-base-content/50 counter" data-target="edited_{{.Key}}">0 / 200,000</span>
@@ -289,7 +328,7 @@
                 <h2 class="card-title text-lg">Final Report</h2>
                 <p class="text-sm text-base-content/70 mb-4">Generate the final Asset-to-Offer Map report from all stage outputs.</p>
                 <div class="flex gap-2">
-                    <a href="/admin/projects/{{.Id}}/report" class="btn btn-primary btn-sm">View Report</a>
+                    <a href="/admin/projects/{{.Id}}/report?run={{.RunId}}" class="btn btn-primary btn-sm">View Report</a>
                 </div>
             </div>
         </div>
@@ -377,7 +416,25 @@ document.addEventListener('DOMContentLoaded', function() {
     if (researchMd && researchMd.value.trim()) {
         document.getElementById('research-content').innerHTML = marked.parse(researchMd.value);
     }
+
+    document.querySelectorAll('.research-output').forEach(function(el) {
+        var key = el.id.replace('research-result-', '');
+        var md = document.getElementById('research-md-' + key);
+        if (md && md.value.trim()) {
+            el.innerHTML = marked.parse(md.value);
+        }
+    });
 });
+
+function toggleRegenerate(stageKey, checked) {
+    var runId = new URLSearchParams(window.location.search).get('run') || '{{.RunId}}';
+    var form = document.createElement('form');
+    form.method = 'POST';
+    form.action = '/admin/projects/{{.Id}}/toggle-regenerate/' + stageKey + '?run=' + runId;
+    form.style.display = 'none';
+    document.body.appendChild(form);
+    form.submit();
+}
 
 function showPreview(key) {
     var modal = document.getElementById('preview-modal');

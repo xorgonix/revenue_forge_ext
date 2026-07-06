@@ -1,35 +1,46 @@
 package main
 
 import (
-	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 )
 
 func setupRoutes(se *core.ServeEvent) {
 	r := se.Router
 
+	// Public pages
 	r.GET("/", handleLanding)
 	r.GET("/intake", handleIntake)
 	r.POST("/intake", handleIntakeSubmit)
+	r.GET("/intake/service", handleIntakeService)
+	r.GET("/intake/product", handleIntakeProduct)
 	r.GET("/thanks", handleThanks)
-
-	r.GET("/admin/login", handleLoginPage)
-	r.POST("/admin/login", handleLoginPost)
-	r.GET("/admin/logout", handleLogout)
-
-	r.GET("/admin/projects", handleAdminProjects).Bind(apis.RequireAuth())
-	r.GET("/admin/projects/{id}", handleAdminProjectDetail).Bind(apis.RequireAuth())
-	r.POST("/admin/projects/{id}/notes", handleSaveNotes).Bind(apis.RequireAuth())
-	r.POST("/admin/projects/{id}/run-stage/{stage}", handleRunStage).Bind(apis.RequireAuth())
-	r.POST("/admin/projects/{id}/run-all", handleRunAll).Bind(apis.RequireAuth())
-	r.POST("/admin/projects/{id}/stage/{stage}/edit", handleEditStageOutput).Bind(apis.RequireAuth())
-
-	r.GET("/admin/projects/{id}/report", handleReport).Bind(apis.RequireAuth())
-	r.POST("/admin/projects/{id}/report", handleSaveReport).Bind(apis.RequireAuth())
-	r.GET("/admin/projects/{id}/report/download", handleDownloadReport).Bind(apis.RequireAuth())
-
 	r.GET("/help", handleHelp)
 
+	// Auth pages
+	r.GET("/login", handleLoginPage)
+	r.POST("/login", handleLoginPost)
+	r.GET("/logout", handleLogout)
+	r.GET("/register", handleRegisterPage)
+	r.POST("/register", handleRegisterPost)
+
+	// OAuth
+	r.GET("/auth/oauth2/{provider}", handleOAuthInit)
+
+	// Admin area (protected)
+	r.GET("/admin/projects", handleAdminProjects).BindFunc(requireAuth)
+	r.GET("/admin/projects/{id}", handleAdminProjectDetail).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/notes", handleSaveNotes).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/fill-fields", handleFillFields).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/run-stage/{stage}", handleRunStage).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/toggle-regenerate/{stage}", handleToggleRegenerate).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/run-all", handleRunAll).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/run-research", handleRunResearch).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/stage/{stage}/edit", handleEditStageOutput).BindFunc(requireAuth)
+	r.GET("/admin/projects/{id}/report", handleReport).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/report", handleSaveReport).BindFunc(requireAuth)
+	r.GET("/admin/projects/{id}/report/download", handleDownloadReport).BindFunc(requireAuth)
+
+	// Dashboard (public - requires only email lookup)
 	r.GET("/dashboard", handleDashboard)
 	r.GET("/dashboard/report/{id}", handleDashboardReport)
 }
