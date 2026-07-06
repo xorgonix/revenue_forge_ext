@@ -1842,6 +1842,13 @@ func handlePanelReconvene(e *core.RequestEvent) error {
 	priorTranscript := loadPanelTranscript(e.App, id, runId)
 	intakeJSONBytes, _ := json.MarshalIndent(makeIntakeJSON(record), "", "  ")
 
+	systemPrompt := panelSystemPrompt + `
+
+ADDITIONAL INSTRUCTIONS FOR RECONVENE:
+The panel is RECONVENING after AI strategy stages have been generated. You have the prior discussion, the intake data, all 9 stage outputs, and research findings. The panel must now review these outputs, debate their quality, point out what's strong and what's weak, and deliver an updated verdict.
+
+Begin with the debate (ROUND 1, ROUND 2) then final verdicts (ROUND 3), then the structured sections. The submitter will read this transcript.`
+
 	userContent := fmt.Sprintf(`## Prospect Intake
 
 `+"```json\n%s\n```\n\n"+`## Prior Panel Discussion
@@ -1856,7 +1863,7 @@ func handlePanelReconvene(e *core.RequestEvent) error {
 
 %s
 
-Review everything above. Deliver the final verdict in the exact format specified.`,
+The panel reconvenes now to review, debate, and deliver a verdict on these strategy outputs.`,
 		string(intakeJSONBytes),
 		priorTranscript,
 		stageSummary.String(),
@@ -1866,10 +1873,10 @@ Review everything above. Deliver the final verdict in the exact format specified
 	cfg := loadConfig()
 	body, _ := json.Marshal(map[string]any{
 		"model":       cfg.LLMProvider.ModelName,
-		"temperature": 0.7,
-		"max_tokens":  4000,
+		"temperature": 0.85,
+		"max_tokens":  6000,
 		"messages": []map[string]string{
-			{"role": "system", "content": panelReconvenePrompt},
+			{"role": "system", "content": systemPrompt},
 			{"role": "user", "content": userContent},
 		},
 	})
@@ -1893,15 +1900,24 @@ Review everything above. Deliver the final verdict in the exact format specified
 		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, run.Id, url.QueryEscape("Panel reconvene returned no valid response")))
 	}
 
-	verdict := result.Choices[0].Message.Content
-	run.Set("panel_instructions_markdown", verdict)
+	panelOutput := result.Choices[0].Message.Content
 
-	impression := extractSection(verdict, "OVERALL ASSESSMENT")
+	savePanelTranscript(e.App, id, runId, panelOutput)
+
+	transcriptJSON, _ := json.Marshal(panelOutput)
+	run.Set("panel_transcript_json", transcriptJSON)
+
+	run.Set("panel_instructions_markdown", panelOutput)
+
+	impression := extractSection(panelOutput, "PANEL IMPRESSION")
+	if impression == "" {
+		impression = extractSection(panelOutput, "OVERALL ASSESSMENT")
+	}
 	if impression != "" {
 		run.Set("panel_impression_markdown", strings.TrimSpace(impression))
 	}
 
-	scoreStr := extractField(verdict, "PANEL SCORE:")
+	scoreStr := extractField(panelOutput, "PANEL SCORE:")
 	if scoreStr != "" {
 		var score float64
 		scoreStr = strings.TrimSpace(strings.Split(scoreStr, "/")[0])
@@ -1909,8 +1925,7 @@ Review everything above. Deliver the final verdict in the exact format specified
 		run.Set("panel_score", score)
 	}
 
-	savePanelMessage(e.App, id, runId, "system", "system", "### Panel Reconvened — Final Verdict\n\n"+verdict)
-	parsePanelResearchIntoItems(e.App, id, runId, verdict)
+	parsePanelResearchIntoItems(e.App, id, runId, panelOutput)
 	e.App.Save(run)
 
 	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#panel-card", id, run.Id))
