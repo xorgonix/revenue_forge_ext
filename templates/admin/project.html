@@ -6,9 +6,14 @@
     <span>{{.Error}}</span>
 </div>
 {{end}}
-<div class="mb-6">
-    <a href="/admin/projects" class="btn btn-ghost btn-sm">&larr; Back to Projects</a>
-    <h1 class="text-3xl font-bold mt-2">{{.Project.GetString "project_title"}}</h1>
+    <div class="mb-6">
+        <a href="/admin/projects" class="btn btn-ghost btn-sm">&larr; Back to Projects</a>
+        <div class="flex items-center gap-2 mt-2 flex-wrap">
+            <a href="#panel-card" class="btn btn-ghost btn-xs">🎭 Panel</a>
+            <a href="#research-card" class="btn btn-ghost btn-xs">🔍 Research</a>
+            <a href="#stages-header" class="btn btn-ghost btn-xs">🤖 Stages</a>
+        </div>
+        <h1 class="text-3xl font-bold mt-2">{{.Project.GetString "project_title"}}</h1>
     <div class="flex flex-wrap gap-2 mt-2">
         <span class="badge badge-sm
             {{if eq .PrimaryMode "digital"}}badge-info
@@ -238,8 +243,9 @@
                             <button type="submit" class="btn btn-warning btn-sm">Finalize Panel</button>
                         </form>
                         <form method="POST" action="/admin/projects/{{.Id}}/panel-reconvene?run={{.RunId}}" style="display:inline">
-                            <button type="submit" class="btn btn-accent btn-sm">Panel Reconvene</button>
+                            <button type="submit" class="btn btn-accent btn-sm font-bold">Reconvene — Review All Outputs</button>
                         </form>
+                        <p class="text-xs text-base-content/50 mt-2">Reconvene sends all stage outputs + research findings back to the panel for a final verdict with next steps, marketing recommendations, and readiness assessment.</p>
                         {{end}}
                     </div>
                 </div>
@@ -438,7 +444,11 @@
     </form>
 </dialog>
 
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <a href="#panel-card" id="float-panel-btn" class="fixed bottom-6 right-6 z-40 btn btn-circle btn-primary shadow-lg hidden" title="Back to Panel">
+        🎭
+    </a>
+
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <script>
 function formatNum(n) {
     return n.toLocaleString();
@@ -709,6 +719,15 @@ document.querySelectorAll('.btn-run-stream').forEach(function(btn) {
         e.preventDefault();
         streamRunStage(this.getAttribute('data-stage'));
     });
+});
+
+window.addEventListener('scroll', function() {
+    var btn = document.getElementById('float-panel-btn');
+    if (window.scrollY > 600) {
+        btn.classList.remove('hidden');
+    } else {
+        btn.classList.add('hidden');
+    }
 });
 </script>
 
