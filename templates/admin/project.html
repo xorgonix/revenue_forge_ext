@@ -267,7 +267,15 @@
                 {{if .PanelImpression}}
                 <div class="mt-4 p-3 bg-base-200 rounded-lg">
                     <div class="text-sm font-bold text-warning mb-1">Panel Score: {{.PanelScore}}/10</div>
-                    <div class="text-sm text-base-content/70">{{.PanelImpression}}</div>
+                    <div class="research-output text-sm text-base-content/70" id="panel-impression-content"></div>
+                    <textarea id="panel-impression-md" class="hidden">{{.PanelImpression}}</textarea>
+                </div>
+                {{end}}
+
+                {{if .PanelVerdict}}
+                <div class="mt-4">
+                    <div class="research-output text-sm text-base-content/70 max-h-96 overflow-y-auto" id="panel-verdict-content"></div>
+                    <textarea id="panel-verdict-md" class="hidden">{{.PanelVerdict}}</textarea>
                 </div>
                 {{end}}
                 {{end}}
@@ -485,6 +493,16 @@ document.addEventListener('DOMContentLoaded', function() {
             el.innerHTML = marked.parse(md.value);
         }
     });
+
+    var verdictMd = document.getElementById('panel-verdict-md');
+    if (verdictMd && verdictMd.value.trim()) {
+        document.getElementById('panel-verdict-content').innerHTML = marked.parse(verdictMd.value);
+    }
+
+    var impressionMd = document.getElementById('panel-impression-md');
+    if (impressionMd && impressionMd.value.trim()) {
+        document.getElementById('panel-impression-content').innerHTML = marked.parse(impressionMd.value);
+    }
 });
 
 function toggleRegenerate(stageKey, checked) {

@@ -192,11 +192,13 @@ func handleAdminProjectDetail(e *core.RequestEvent) error {
 
 	var panelImpression string
 	var panelScore float64
+	var panelVerdict string
 	if runId != "" {
 		runRec, _ := e.App.FindRecordById("runs", runId)
 		if runRec != nil {
 			panelImpression = runRec.GetString("panel_impression_markdown")
 			panelScore = runRec.GetFloat("panel_score")
+			panelVerdict = runRec.GetString("panel_instructions_markdown")
 		}
 	}
 
@@ -262,6 +264,7 @@ func handleAdminProjectDetail(e *core.RequestEvent) error {
 		"PanelMessages":   panelMessages,
 		"PanelImpression": panelImpression,
 		"PanelScore":      panelScore,
+		"PanelVerdict":    panelVerdict,
 		"Error":           e.Request.URL.Query().Get("error"),
 		"PrimaryMode":     primaryMode,
 		"ActiveModes":     activeModes,
@@ -1893,6 +1896,11 @@ Review everything above. Deliver the final verdict in the exact format specified
 	verdict := result.Choices[0].Message.Content
 	run.Set("panel_instructions_markdown", verdict)
 
+	impression := extractSection(verdict, "OVERALL ASSESSMENT")
+	if impression != "" {
+		run.Set("panel_impression_markdown", strings.TrimSpace(impression))
+	}
+
 	scoreStr := extractField(verdict, "PANEL SCORE:")
 	if scoreStr != "" {
 		var score float64
@@ -1901,6 +1909,7 @@ Review everything above. Deliver the final verdict in the exact format specified
 		run.Set("panel_score", score)
 	}
 
+	savePanelMessage(e.App, id, runId, "system", "system", "### Panel Reconvened — Final Verdict\n\n"+verdict)
 	parsePanelResearchIntoItems(e.App, id, runId, verdict)
 	e.App.Save(run)
 
