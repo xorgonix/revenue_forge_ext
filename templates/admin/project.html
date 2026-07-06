@@ -398,6 +398,20 @@
             </div>
         </div>
 
+        {{if .PanelMessages}}
+        <div class="card bg-base-100 shadow-sm border-2 border-accent/30">
+            <div class="card-body text-center">
+                <h2 class="card-title text-lg justify-center">🎭 Panel Closing Session</h2>
+                <p class="text-sm text-base-content/70">Send all 9 stage outputs and research findings back to the panel for a final verdict with next steps, marketing recommendations, and readiness assessment.</p>
+                <div>
+                    <form method="POST" action="/admin/projects/{{.Id}}/panel-reconvene?run={{.RunId}}" style="display:inline">
+                        <button type="submit" class="btn btn-accent btn-lg font-bold">Reconvene Panel — Review All Outputs</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+        {{end}}
+
         <div class="card bg-base-100 shadow-sm">
             <div class="card-body">
                 <h2 class="card-title text-lg">Final Report</h2>
