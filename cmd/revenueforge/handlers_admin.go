@@ -48,7 +48,7 @@ func handleAdminProjects(e *core.RequestEvent) error {
 
 	var rows []projectRow
 	for _, r := range records {
-		stageOutputs, _ := e.App.FindRecordsByFilter("stage_outputs", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": r.Id})
+		stageOutputs, _ := e.App.FindRecordsByFilter("stage_versions", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": r.Id})
 		stageCount := len(stageOutputs)
 		progress := fmt.Sprintf("%d/9", stageCount)
 

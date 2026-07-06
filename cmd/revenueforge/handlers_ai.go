@@ -43,18 +43,107 @@ func loadConfig() *Config {
 	return config
 }
 
+func getOrCreateCurrentRun(app core.App, projectId string) (*core.Record, error) {
+	existing, err := app.FindRecordsByFilter("runs", "project_id = {:pid}", "-created", 1, 0, map[string]any{"pid": projectId})
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) > 0 {
+		latest := existing[0]
+		if latest.GetString("status") != "complete" && latest.GetString("status") != "" {
+			return latest, nil
+		}
+	}
+
+	runsCol, err := app.FindCollectionByNameOrId("runs")
+	if err != nil {
+		return nil, err
+	}
+
+	runNumber := 1
+	if len(existing) > 0 {
+		runNumber = int(existing[0].GetInt("run_number")) + 1
+	}
+
+	run := core.NewRecord(runsCol)
+	run.Set("project_id", projectId)
+	run.Set("run_number", runNumber)
+	run.Set("status", "running_stages")
+	if err := app.Save(run); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+func loadStageVersions(app core.App, projectId, runId string) (map[string]*core.Record, error) {
+	stageOutputs, err := app.FindRecordsByFilter("stage_versions", "project_id = {:pid} && run_id = {:rid}", "stage_order", 100, 0, map[string]any{"pid": projectId, "rid": runId})
+	if err != nil {
+		return nil, err
+	}
+	stages := map[string]*core.Record{}
+	for _, s := range stageOutputs {
+		stages[s.GetString("stage_name")] = s
+	}
+	return stages, nil
+}
+
+func bestStageOutput(record *core.Record) string {
+	output := record.GetString("spun_output")
+	if output == "" {
+		output = record.GetString("formatted_output")
+	}
+	if output == "" {
+		output = record.GetString("operator_edited_output")
+	}
+	if output == "" {
+		output = record.GetString("ai_output_markdown")
+	}
+	return output
+}
+
+func setStageVersionDefaults(record *core.Record) {
+	record.Set("regenerate", true)
+	record.Set("status", "pending")
+}
+
 func handleAdminProjectDetail(e *core.RequestEvent) error {
 	id := e.Request.PathValue("id")
+	runId := e.Request.URL.Query().Get("run")
 
 	record, err := e.App.FindRecordById("projects", id)
 	if err != nil {
 		return e.NotFoundError("project not found", err)
 	}
 
-	stageOutputs, _ := e.App.FindRecordsByFilter("stage_outputs", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": id})
-	stages := map[string]*core.Record{}
-	for _, s := range stageOutputs {
-		stages[s.GetString("stage_name")] = s
+	if runId == "" {
+		existing, _ := e.App.FindRecordsByFilter("runs", "project_id = {:pid}", "-created", 1, 0, map[string]any{"pid": id})
+		if len(existing) > 0 {
+			runId = existing[0].Id
+		}
+	}
+
+	var stages map[string]*core.Record
+	if runId != "" {
+		stages, _ = loadStageVersions(e.App, id, runId)
+	}
+	if stages == nil {
+		stages = map[string]*core.Record{}
+	}
+
+	runs, _ := e.App.FindRecordsByFilter("runs", "project_id = {:pid}", "-created", 100, 0, map[string]any{"pid": id})
+	type runInfo struct {
+		Id        string
+		Number    int
+		Status    string
+		Created   string
+	}
+	var runList []runInfo
+	for _, r := range runs {
+		created := r.GetString("created")
+		if len(created) > 10 {
+			created = created[:10]
+		}
+		runList = append(runList, runInfo{Id: r.Id, Number: int(r.GetInt("run_number")), Status: r.GetString("status"), Created: created})
 	}
 
 	type stageInfo struct {
@@ -67,6 +156,7 @@ func handleAdminProjectDetail(e *core.RequestEvent) error {
 		Notes        string
 		Prompt       string
 		PriorOutput  string
+		Regenerate   bool
 	}
 
 	intakeJSONBytes, _ := json.MarshalIndent(makeIntakeJSON(record), "", "  ")
@@ -97,11 +187,9 @@ func handleAdminProjectDetail(e *core.RequestEvent) error {
 			allStages[i].Output = s.GetString("ai_output_markdown")
 			allStages[i].EditedOutput = s.GetString("operator_edited_output")
 			allStages[i].Notes = s.GetString("operator_notes")
+			allStages[i].Regenerate = s.GetBool("regenerate")
 
-			output := allStages[i].EditedOutput
-			if output == "" {
-				output = allStages[i].Output
-			}
+			output := bestStageOutput(s)
 			priorOutputs.WriteString(fmt.Sprintf("### %s\n\n%s\n\n", allStages[i].Key, output))
 			allStages[i].PriorOutput = output
 		}
@@ -114,6 +202,8 @@ func handleAdminProjectDetail(e *core.RequestEvent) error {
 		"Project":     record,
 		"Stages":      allStages,
 		"Id":          id,
+		"RunId":       runId,
+		"Runs":        runList,
 		"Error":       e.Request.URL.Query().Get("error"),
 		"PrimaryMode": primaryMode,
 		"ActiveModes": activeModes,
@@ -304,43 +394,50 @@ func handleRunStage(e *core.RequestEvent) error {
 		return e.NotFoundError("project not found", err)
 	}
 
+	run, err := getOrCreateCurrentRun(e.App, id)
+	if err != nil {
+		return e.InternalServerError("failed to create run", err)
+	}
+
 	stageOrder := getStageOrder(stage)
 
 	existing, _ := e.App.FindRecordsByFilter(
-		"stage_outputs",
-		"project_id = {:pid} && stage_name = {:stage}",
+		"stage_versions",
+		"project_id = {:pid} && run_id = {:rid} && stage_name = {:stage}",
 		"",
 		1, 0,
-		map[string]any{"pid": id, "stage": stage},
+		map[string]any{"pid": id, "rid": run.Id, "stage": stage},
 	)
 	if len(existing) > 0 {
 		e.App.Delete(existing[0])
 	}
 
 	priorOutputs, _ := e.App.FindRecordsByFilter(
-		"stage_outputs",
-		"project_id = {:pid} && stage_order < {:order}",
+		"stage_versions",
+		"project_id = {:pid} && run_id = {:rid} && stage_order < {:order}",
 		"stage_order",
 		100, 0,
-		map[string]any{"pid": id, "order": stageOrder},
+		map[string]any{"pid": id, "rid": run.Id, "order": stageOrder},
 	)
 
-	aiOutput, err := callAI(stage, record, priorOutputs)
+	aiOutput, err := callAI(e.App, stage, record, priorOutputs)
 	if err != nil {
 		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?error=%s", id, url.QueryEscape("AI stage failed: "+err.Error())))
 	}
 
-	collection, err := e.App.FindCollectionByNameOrId("stage_outputs")
+	collection, err := e.App.FindCollectionByNameOrId("stage_versions")
 	if err != nil || collection == nil {
-		return e.InternalServerError("stage_outputs collection not found", err)
+		return e.InternalServerError("stage_versions collection not found", err)
 	}
 	newRecord := core.NewRecord(collection)
 	newRecord.Set("project_id", id)
+	newRecord.Set("run_id", run.Id)
 	newRecord.Set("stage_name", stage)
 	newRecord.Set("stage_order", stageOrder)
 	newRecord.Set("prompt_used", lastPrompt)
 	newRecord.Set("input_used", lastInput)
 	newRecord.Set("ai_output_markdown", aiOutput)
+	setStageVersionDefaults(newRecord)
 
 	if err := e.App.Save(newRecord); err != nil {
 		return e.InternalServerError("failed to save stage output", err)
@@ -351,7 +448,7 @@ func handleRunStage(e *core.RequestEvent) error {
 		e.App.Save(record)
 	}
 
-	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s#stage-%s", id, stage))
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#stage-%s", id, run.Id, stage))
 }
 
 func handleRunAll(e *core.RequestEvent) error {
@@ -361,6 +458,17 @@ func handleRunAll(e *core.RequestEvent) error {
 	if err != nil {
 		return e.NotFoundError("project not found", err)
 	}
+
+	run, err := getOrCreateCurrentRun(e.App, id)
+	if err != nil {
+		return e.InternalServerError("failed to create run", err)
+	}
+
+	run.Set("operator_notes_snapshot", record.GetString("operator_notes"))
+	run.Set("operator_strategy_notes_snapshot", record.GetString("operator_strategy_notes"))
+	run.Set("operator_constraints_snapshot", record.GetString("operator_constraints"))
+	run.Set("status", "running_stages")
+	e.App.Save(run)
 
 	stageOrder := []int{1, 2, 3, 4, 5, 6, 7, 8, 9}
 	stageNames := []string{
@@ -373,42 +481,44 @@ func handleRunAll(e *core.RequestEvent) error {
 		stage := stageNames[i]
 
 		existing, _ := e.App.FindRecordsByFilter(
-			"stage_outputs",
-			"project_id = {:pid} && stage_name = {:stage}",
+			"stage_versions",
+			"project_id = {:pid} && run_id = {:rid} && stage_name = {:stage}",
 			"", 1, 0,
-			map[string]any{"pid": id, "stage": stage},
+			map[string]any{"pid": id, "rid": run.Id, "stage": stage},
 		)
 		if len(existing) > 0 {
 			continue
 		}
 
 		priorOutputs, _ := e.App.FindRecordsByFilter(
-			"stage_outputs",
-			"project_id = {:pid} && stage_order < {:order}",
+			"stage_versions",
+			"project_id = {:pid} && run_id = {:rid} && stage_order < {:order}",
 			"stage_order", 100, 0,
-			map[string]any{"pid": id, "order": order},
+			map[string]any{"pid": id, "rid": run.Id, "order": order},
 		)
 
-		aiOutput, err := callAI(stage, record, priorOutputs)
+		aiOutput, err := callAI(e.App, stage, record, priorOutputs)
 		if err != nil {
 			record.Set("status", "in_progress")
 			e.App.Save(record)
 			return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?error=%s", id, url.QueryEscape("Run All stopped at stage "+stage+": "+err.Error())))
 		}
 
-		collection, err := e.App.FindCollectionByNameOrId("stage_outputs")
+		collection, err := e.App.FindCollectionByNameOrId("stage_versions")
 		if err != nil || collection == nil {
 			record.Set("status", "in_progress")
 			e.App.Save(record)
-			return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?error=%s", id, url.QueryEscape("Run All stopped: stage_outputs collection not found")))
+			return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?error=%s", id, url.QueryEscape("Run All stopped: stage_versions collection not found")))
 		}
 		newRecord := core.NewRecord(collection)
 		newRecord.Set("project_id", id)
+		newRecord.Set("run_id", run.Id)
 		newRecord.Set("stage_name", stage)
 		newRecord.Set("stage_order", order)
 		newRecord.Set("prompt_used", lastPrompt)
 		newRecord.Set("input_used", lastInput)
 		newRecord.Set("ai_output_markdown", aiOutput)
+		setStageVersionDefaults(newRecord)
 		if err := e.App.Save(newRecord); err != nil {
 			record.Set("status", "in_progress")
 			e.App.Save(record)
@@ -416,27 +526,38 @@ func handleRunAll(e *core.RequestEvent) error {
 		}
 	}
 
+	run.Set("status", "complete")
+	e.App.Save(run)
+
 	record.Set("status", "complete")
 	if err := e.App.Save(record); err != nil {
 		return e.InternalServerError("failed to update project status", err)
 	}
 
-	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s#stage-final_synthesis", id))
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#stage-final_synthesis", id, run.Id))
 }
 
 func handleEditStageOutput(e *core.RequestEvent) error {
 	id := e.Request.PathValue("id")
 	stage := e.Request.PathValue("stage")
+	runId := e.Request.URL.Query().Get("run")
 
 	if err := e.Request.ParseForm(); err != nil {
 		return e.BadRequestError("invalid form", err)
 	}
 
+	if runId == "" {
+		existing, _ := e.App.FindRecordsByFilter("runs", "project_id = {:pid}", "-created", 1, 0, map[string]any{"pid": id})
+		if len(existing) > 0 {
+			runId = existing[0].Id
+		}
+	}
+
 	existing, err := e.App.FindRecordsByFilter(
-		"stage_outputs",
-		"project_id = {:pid} && stage_name = {:stage}",
+		"stage_versions",
+		"project_id = {:pid} && run_id = {:rid} && stage_name = {:stage}",
 		"", 1, 0,
-		map[string]any{"pid": id, "stage": stage},
+		map[string]any{"pid": id, "rid": runId, "stage": stage},
 	)
 	if err != nil || len(existing) == 0 {
 		return e.NotFoundError("stage output not found", nil)
@@ -450,36 +571,49 @@ func handleEditStageOutput(e *core.RequestEvent) error {
 		return e.InternalServerError("failed to save edits", err)
 	}
 
-	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s#stage-%s", id, stage))
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#stage-%s", id, runId, stage))
 }
 
 func handleReport(e *core.RequestEvent) error {
 	id := e.Request.PathValue("id")
+	runId := e.Request.URL.Query().Get("run")
 
 	record, err := e.App.FindRecordById("projects", id)
 	if err != nil {
 		return e.NotFoundError("project not found", err)
 	}
 
-	stageOutputs, _ := e.App.FindRecordsByFilter("stage_outputs", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": id})
-	stages := map[string]string{}
-	for _, s := range stageOutputs {
-		output := s.GetString("operator_edited_output")
-		if output == "" {
-			output = s.GetString("ai_output_markdown")
+	if runId == "" {
+		existing, _ := e.App.FindRecordsByFilter("runs", "project_id = {:pid}", "-created", 1, 0, map[string]any{"pid": id})
+		if len(existing) > 0 {
+			runId = existing[0].Id
 		}
-		stages[s.GetString("stage_name")] = output
 	}
 
-	report := record.GetString("final_report_markdown")
-	if report == "" {
-		report = generateReport(record, stages)
+	stageOutputs, _ := e.App.FindRecordsByFilter("stage_versions", "project_id = {:pid} && run_id = {:rid}", "stage_order", 100, 0, map[string]any{"pid": id, "rid": runId})
+	stages := map[string]string{}
+	for _, s := range stageOutputs {
+		stages[s.GetString("stage_name")] = bestStageOutput(s)
 	}
+
+	runs, _ := e.App.FindRecordsByFilter("runs", "project_id = {:pid}", "-created", 100, 0, map[string]any{"pid": id})
+	type runInfo struct {
+		Id     string
+		Number int
+	}
+	var runList []runInfo
+	for _, r := range runs {
+		runList = append(runList, runInfo{Id: r.Id, Number: int(r.GetInt("run_number"))})
+	}
+
+	report := generateReport(record, stages)
 
 	return renderTemplateData(e, map[string]any{
 		"Project":     record,
 		"Report":      report,
 		"Id":          id,
+		"RunId":       runId,
+		"Runs":        runList,
 		"PrimaryMode": projectPrimaryMode(record),
 		"ModeSummary": modeSummary(projectActiveModes(record)),
 	}, "layout.html", "admin/report.html")
@@ -686,11 +820,11 @@ func makeIntakeJSON(record *core.Record) map[string]any {
 	}
 }
 
-func callAI(stage string, project *core.Record, priorOutputs []*core.Record) (string, error) {
-	return callAIWithTimeout(stage, project, priorOutputs, 5*time.Minute)
+func callAI(app core.App, stage string, project *core.Record, priorOutputs []*core.Record) (string, error) {
+	return callAIWithTimeout(app, stage, project, priorOutputs, 5*time.Minute)
 }
 
-func callAIWithTimeout(stage string, project *core.Record, priorOutputs []*core.Record, timeout time.Duration) (string, error) {
+func callAIWithTimeout(app core.App, stage string, project *core.Record, priorOutputs []*core.Record, timeout time.Duration) (string, error) {
 	intakeJSON := makeIntakeJSON(project)
 	intakeJSONBytes, _ := json.MarshalIndent(intakeJSON, "", "  ")
 
@@ -700,11 +834,7 @@ func callAIWithTimeout(stage string, project *core.Record, priorOutputs []*core.
 	var priorText strings.Builder
 	for _, p := range priorOutputs {
 		priorText.WriteString(fmt.Sprintf("### %s\n\n", p.GetString("stage_name")))
-		output := p.GetString("operator_edited_output")
-		if output == "" {
-			output = p.GetString("ai_output_markdown")
-		}
-		priorText.WriteString(output)
+		priorText.WriteString(bestStageOutput(p))
 		priorText.WriteString("\n\n")
 	}
 
@@ -714,11 +844,28 @@ func callAIWithTimeout(stage string, project *core.Record, priorOutputs []*core.
 		"pricing_risk":     true,
 		"content_outreach": true,
 	}
-	if researchStages[stage] {
+	if researchStages[stage] && app != nil {
+		runId := ""
+		if len(priorOutputs) > 0 {
+			runId = priorOutputs[0].GetString("run_id")
+		}
+		if runId != "" {
+			items, err := app.FindRecordsByFilter("research_items", "project_id = {:pid} && run_id = {:rid}", "", 100, 0, map[string]any{"pid": project.Id, "rid": runId})
+			if err == nil && len(items) > 0 {
+				priorText.WriteString("## Deep Research Dossier\n\n")
+				for _, ri := range items {
+					if ri.GetString("result_markdown") != "" {
+						priorText.WriteString(fmt.Sprintf("### %s\n\n%s\n\n", ri.GetString("stage_name"), ri.GetString("result_markdown")))
+					}
+				}
+			}
+		}
 		if dossier := project.GetString("research_dossier_json"); dossier != "" {
-			priorText.WriteString("## Deep Research Dossier\n\n")
-			priorText.WriteString(dossier)
-			priorText.WriteString("\n\n")
+			if !strings.Contains(priorText.String(), "## Deep Research Dossier") {
+				priorText.WriteString("## Deep Research Dossier\n\n")
+				priorText.WriteString(dossier)
+				priorText.WriteString("\n\n")
+			}
 		}
 	}
 
@@ -882,6 +1029,11 @@ func handleRunResearch(e *core.RequestEvent) error {
 		return e.NotFoundError("project not found", err)
 	}
 
+	run, err := getOrCreateCurrentRun(e.App, id)
+	if err != nil {
+		return e.InternalServerError("failed to create run", err)
+	}
+
 	primaryMode := projectPrimaryMode(record)
 	activeModes := projectActiveModes(record)
 
@@ -905,48 +1057,16 @@ func handleRunResearch(e *core.RequestEvent) error {
 		stagesToRun = []string{"reality_grounding", "voice_of_customer", "hard_numbers", "outreach_network"}
 	}
 
-	var dossier strings.Builder
-	dossier.WriteString("# Deep Research Dossier\n\n")
-	if len(activeModes) > 1 {
-		dossier.WriteString(fmt.Sprintf("_Hybrid lenses: %s (primary: %s)_\n\n", modeSummary(activeModes), modeLabel(primaryMode)))
+	researchItemsCol, err := e.App.FindCollectionByNameOrId("research_items")
+	if err != nil || researchItemsCol == nil {
+		return e.InternalServerError("research_items collection not found", err)
 	}
 
-	// Reddit scrape (once)
-	url := fmt.Sprintf("https://www.reddit.com/search.json?q=%s&limit=5&sort=relevance", strings.ReplaceAll(title, " ", "+"))
-	raw := scrapeURL(url)
-	if raw != "" {
-		var redditResp struct {
-			Data struct {
-				Children []struct {
-					Data struct {
-						Title       string `json:"title"`
-						Selftext    string `json:"selftext"`
-						Subreddit   string `json:"subreddit"`
-						Ups         int    `json:"ups"`
-						NumComments int    `json:"num_comments"`
-						Permalink   string `json:"permalink"`
-					} `json:"data"`
-				} `json:"children"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal([]byte(raw), &redditResp); err == nil && len(redditResp.Data.Children) > 0 {
-			dossier.WriteString("## Live Reddit Results\n\n")
-			for _, child := range redditResp.Data.Children {
-				d := child.Data
-				content := d.Selftext
-				if len(content) > 300 {
-					content = content[:300] + "..."
-				}
-				dossier.WriteString(fmt.Sprintf("- **r/%s** | %d upvotes | %d comments\n  > %s\n  > %s\n  Link: https://reddit.com%s\n\n", d.Subreddit, d.Ups, d.NumComments, d.Title, content, d.Permalink))
-			}
-			time.Sleep(2 * time.Second)
-			dossier.WriteString("---\n\n")
-		}
-	}
+	_ = primaryMode
+	_ = activeModes
+	_ = title
 
 	for _, s := range stagesToRun {
-		dossier.WriteString(fmt.Sprintf("## %s\n\n", s))
-
 		promptText := stagePrompts[s]
 		researchPrompt := fmt.Sprintf(`## Prospect Intake Data\n\n`+"```json\n%s\n```\n\n"+`## Research Task\n\n%s\n\nReturn your findings in detail. Use markdown tables where appropriate.`, string(intakeJSONBytes), promptText)
 
@@ -962,6 +1082,7 @@ func handleRunResearch(e *core.RequestEvent) error {
 		client := &http.Client{Timeout: 8 * time.Minute}
 
 		var lastErr error
+		var resultText string
 		for attempt := 0; attempt < 2; attempt++ {
 			if attempt > 0 {
 				time.Sleep(2 * time.Second)
@@ -987,24 +1108,41 @@ func handleRunResearch(e *core.RequestEvent) error {
 				continue
 			}
 
-			dossier.WriteString(aiResult.Choices[0].Message.Content)
-			dossier.WriteString("\n\n")
+			resultText = aiResult.Choices[0].Message.Content
 			lastErr = nil
 			break
 		}
 
 		if lastErr != nil {
-			dossier.WriteString(fmt.Sprintf("\n*AI call failed: %v*\n", lastErr))
+			resultText = fmt.Sprintf("*AI call failed: %v*", lastErr)
+		}
+
+		ri := core.NewRecord(researchItemsCol)
+		ri.Set("project_id", id)
+		ri.Set("run_id", run.Id)
+		ri.Set("stage_name", s)
+		ri.Set("question", promptText)
+		ri.Set("result_markdown", resultText)
+		ri.Set("source_type", "ai_generated")
+		if lastErr != nil {
+			ri.Set("status", "failed")
+		} else {
+			ri.Set("status", "complete")
+		}
+		if err := e.App.Save(ri); err != nil {
+			return e.InternalServerError("failed to save research item", err)
 		}
 	}
 
-	record.Set("research_dossier_json", dossier.String())
+	run.Set("status", "running_stages")
+	e.App.Save(run)
+
 	record.Set("status", "reviewing")
 	if err := e.App.Save(record); err != nil {
-		return e.InternalServerError("failed to save research dossier", err)
+		return e.InternalServerError("failed to update project status", err)
 	}
 
-	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s#research-card", id))
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#research-card", id, run.Id))
 }
 
 

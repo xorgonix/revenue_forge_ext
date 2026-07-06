@@ -135,13 +135,13 @@ func handleDashboard(e *core.RequestEvent) error {
 		)
 		if err == nil {
 			for _, r := range records {
-				stageOutputs, _ := e.App.FindRecordsByFilter(
-					"stage_outputs",
-					"project_id = {:pid}",
-					"stage_order",
-					100, 0,
-					map[string]any{"pid": r.Id},
-				)
+		stageOutputs, _ := e.App.FindRecordsByFilter(
+			"stage_versions",
+			"project_id = {:pid}",
+			"stage_order",
+			100, 0,
+			map[string]any{"pid": r.Id},
+		)
 
 				created := r.GetString("created")
 				if len(created) > 10 {
@@ -182,7 +182,7 @@ func handleDashboardReport(e *core.RequestEvent) error {
 		return e.ForbiddenError("access denied", nil)
 	}
 
-	stageOutputs, _ := e.App.FindRecordsByFilter("stage_outputs", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": id})
+	stageOutputs, _ := e.App.FindRecordsByFilter("stage_versions", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": id})
 	stages := map[string]string{}
 	for _, s := range stageOutputs {
 		output := s.GetString("operator_edited_output")
