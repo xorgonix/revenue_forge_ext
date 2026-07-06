@@ -1216,6 +1216,46 @@ List which stages should be re-run and with what constraints:
 - [actionable next step 1]
 - [actionable next step 2]`
 
+const panelReconvenePrompt = `You are reconvening the panel after all AI strategy stages have been generated for a business submission. Review the prompt outputs, research findings, and prior panel discussion. Then deliver a structured final verdict.
+
+FORMAT EXACTLY:
+
+## FINAL PANEL VERDICT
+
+## OVERALL ASSESSMENT
+[2-3 sentences on the quality, completeness, and viability of the output]
+
+## PANEL SCORE: X/10
+
+## WHAT THE PROMPTS GOT RIGHT
+- [point 1]
+- [point 2]
+
+## WHAT THE PROMPTS MISSED OR GOT WRONG
+- [point 1]
+- [point 2]
+
+## ADDITIONAL RESEARCH RECOMMENDED
+- Q: [question] | STAGE: [stage_name] | REASON: [why]
+
+## STAGES TO RE-RUN WITH INSTRUCTIONS
+- STAGE: [stage_name] | REASON: [why] | CONSTRAINT: [specific instruction]
+
+## NEXT 7 ACTIONS
+1. [most impactful first]
+2. [second]
+3. [third]
+4. [fourth]
+5. [fifth]
+6. [sixth]
+7. [seventh]
+
+## MARKETING & OUTREACH RECOMMENDATIONS
+- [specific channels, tactics, budgets]
+
+## FINAL READINESS
+[Ready for client / Needs one more round / Needs significant rework]`
+
 const formatEditorPrompt = `You are a precise markdown formatting specialist. Your ONLY job is to improve the structural formatting of the input text. Do NOT change the meaning, content, or tone.
 
 RULES:

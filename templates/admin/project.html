@@ -237,6 +237,9 @@
                         <form method="POST" action="/admin/projects/{{.Id}}/panel-finalize?run={{.RunId}}" style="display:inline">
                             <button type="submit" class="btn btn-warning btn-sm">Finalize Panel</button>
                         </form>
+                        <form method="POST" action="/admin/projects/{{.Id}}/panel-reconvene?run={{.RunId}}" style="display:inline">
+                            <button type="submit" class="btn btn-accent btn-sm">Panel Reconvene</button>
+                        </form>
                         {{end}}
                     </div>
                 </div>

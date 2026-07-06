@@ -1592,6 +1592,110 @@ func handlePanelFinalize(e *core.RequestEvent) error {
 	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#panel-card", id, runId))
 }
 
+func handlePanelReconvene(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	runId := e.Request.URL.Query().Get("run")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	run, err := e.App.FindRecordById("runs", runId)
+	if err != nil {
+		return e.NotFoundError("run not found", err)
+	}
+
+	stageOutputs, _ := e.App.FindRecordsByFilter("stage_versions", "project_id = {:pid} && run_id = {:rid}", "stage_order", 100, 0, map[string]any{"pid": id, "rid": runId})
+
+	var stageSummary strings.Builder
+	for _, sv := range stageOutputs {
+		output := bestStageOutput(sv)
+		if output == "" {
+			continue
+		}
+		stageSummary.WriteString(fmt.Sprintf("## Stage: %s\n\n%s\n\n---\n\n", sv.GetString("stage_name"), output))
+	}
+
+	researchItems, _ := e.App.FindRecordsByFilter("research_items", "project_id = {:pid} && run_id = {:rid}", "", 100, 0, map[string]any{"pid": id, "rid": runId})
+	var researchSummary strings.Builder
+	for _, ri := range researchItems {
+		if ri.GetString("result_markdown") != "" {
+			researchSummary.WriteString(fmt.Sprintf("## Research: %s\n\n%s\n\n---\n\n", ri.GetString("question"), ri.GetString("result_markdown")))
+		}
+	}
+
+	priorTranscript := loadPanelTranscript(e.App, id, runId)
+	intakeJSONBytes, _ := json.MarshalIndent(makeIntakeJSON(record), "", "  ")
+
+	userContent := fmt.Sprintf(`## Prospect Intake
+
+`+"```json\n%s\n```\n\n"+`## Prior Panel Discussion
+
+%s
+
+## Stage Outputs (AI Strategy Results)
+
+%s
+
+## Research Findings
+
+%s
+
+Review everything above. Deliver the final verdict in the exact format specified.`,
+		string(intakeJSONBytes),
+		priorTranscript,
+		stageSummary.String(),
+		researchSummary.String(),
+	)
+
+	cfg := loadConfig()
+	body, _ := json.Marshal(map[string]any{
+		"model":       cfg.LLMProvider.ModelName,
+		"temperature": 0.7,
+		"max_tokens":  4000,
+		"messages": []map[string]string{
+			{"role": "system", "content": panelReconvenePrompt},
+			{"role": "user", "content": userContent},
+		},
+	})
+
+	client := &http.Client{Timeout: 8 * time.Minute}
+	resp, err := client.Post(cfg.LLMProvider.BaseURL, "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, run.Id, url.QueryEscape("Panel reconvene failed: "+err.Error())))
+	}
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil || len(result.Choices) == 0 {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, run.Id, url.QueryEscape("Panel reconvene returned no valid response")))
+	}
+
+	verdict := result.Choices[0].Message.Content
+	run.Set("panel_instructions_markdown", verdict)
+
+	scoreStr := extractField(verdict, "PANEL SCORE:")
+	if scoreStr != "" {
+		var score float64
+		scoreStr = strings.TrimSpace(strings.Split(scoreStr, "/")[0])
+		fmt.Sscanf(scoreStr, "%f", &score)
+		run.Set("panel_score", score)
+	}
+
+	parsePanelResearchIntoItems(e.App, id, runId, verdict)
+	e.App.Save(run)
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#panel-card", id, run.Id))
+}
+
 func parsePanelResearchIntoItems(app core.App, projectId, runId, verdict string) {
 	idx := strings.Index(verdict, "## RESEARCH REQUIRED")
 	if idx < 0 {

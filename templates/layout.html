@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -15,17 +15,85 @@
             <a href="/" class="text-xl font-bold">Revenue Forge</a>
             <div class="ml-auto flex gap-2">
                 <a href="/help" class="btn btn-ghost btn-sm">Help</a>
-                <a href="/intake" class="btn btn-ghost btn-sm">Intake</a>
+                <a href="http://localhost:8091/" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Discovery</a>
+                <a href="/" class="btn btn-ghost btn-sm">Intake</a>
                 <a href="/dashboard" class="btn btn-ghost btn-sm">Dashboard</a>
                 <a href="/admin/projects" class="btn btn-ghost btn-sm">Admin</a>
+                <a href="/logout" class="btn btn-ghost btn-sm">Logout</a>
             </div>
         </div>
     </nav>
     <main class="container mx-auto py-8 px-4">
         {{block "body" .}}{{end}}
     </main>
+
+    <div id="loading-overlay" class="fixed inset-0 z-50 bg-base-300/80 hidden flex-col items-center justify-center">
+        <div class="card bg-base-100 shadow-2xl p-8 text-center">
+            <span class="loading loading-ring loading-lg text-primary mb-4"></span>
+            <p class="text-lg font-bold" id="loading-status">Working...</p>
+            <p class="text-sm text-base-content/50 mt-1" id="loading-detail">This may take up to a minute for AI operations</p>
+        </div>
+    </div>
+
     <footer class="footer footer-center p-4 bg-base-100 text-base-content">
-        <div>Revenue Forge MVP &middot; <a href="/help" class="link link-hover text-sm">Help</a></div>
+        <div>Revenue Forge MVP &middot; <a href="/help" class="link link-hover text-sm">Help</a> &middot; <a href="http://localhost:8091/" target="_blank" rel="noopener noreferrer" class="link link-hover text-sm">Discovery</a></div>
     </footer>
+
+    <script>
+    (function() {
+        var overlay = document.getElementById('loading-overlay');
+        var statusEl = document.getElementById('loading-status');
+        var detailEl = document.getElementById('loading-detail');
+
+        var actionLabels = {
+            'convene-panel': '🫠 The Panel is debating your case...',
+            'panel-finalize': '🫠 The Panel is delivering its final verdict...',
+            'panel-reconvene': '🫠 The Panel is reviewing all outputs...',
+            'panel-reply': '🫠 The Panel is considering your reply...',
+            'run-research': '🔍 Running deep market research...',
+            'run-research-item': '🔍 Researching market data...',
+            'run-stage': '🤖 AI is generating strategy output...',
+            'run-all': '🤖 Running all AI strategy stages...',
+            'edit-all': 'c Running format and content editors...',
+            'format': 'Formating output structure...',
+            'spin': 'Polishing content and tone...',
+            'fill-fields': '🤖 AI is analyzing the intake...',
+            'generate-service-intake': '✨ AI is inventing a sample business...',
+        };
+
+        var detailLabels = {
+            'convene-panel': 'Five experts are debating. 30-90 seconds.',
+            'run-research': 'Scraping Reddit + searching market data. Up to 2 minutes.',
+            'run-stage': 'Generating detailed strategy. Up to 5 minutes.',
+            'run-all': 'Running all 9 stages sequentially. This will take several minutes.',
+            'edit-all': 'Editing all 9 stages. May take a few minutes.',
+        };
+
+        document.addEventListener('submit', function(e) {
+            var form = e.target;
+            var action = form.getAttribute('action') || '';
+            var btn = form.querySelector('button[type="submit"]');
+
+            var match = '';
+            for (var key in actionLabels) {
+                if (action.indexOf(key) >= 0) {
+                    match = key;
+                    break;
+                }
+            }
+
+            if (match) {
+                statusEl.textContent = actionLabels[match];
+                detailEl.textContent = detailLabels[match] || 'This may take up to a minute for AI operations';
+            } else {
+                statusEl.textContent = 'Working...';
+                detailEl.textContent = '';
+            }
+
+            overlay.classList.remove('hidden');
+            overlay.classList.add('flex');
+        });
+    })();
+    </script>
 </body>
 </html>
