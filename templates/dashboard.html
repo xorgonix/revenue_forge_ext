@@ -10,10 +10,10 @@
     <div class="card bg-base-100 shadow-sm mb-6">
         <div class="card-body">
             <form method="GET" action="/dashboard" class="flex gap-3 items-end">
-                <div class="form-control flex-1">
-                    <label class="label">Enter the email you used for your submission</label>
-                    <input type="email" name="email" value="{{.Email}}" required class="input input-bordered w-full" placeholder="your@email.com" />
-                </div>
+                <label class="input w-full flex-1">
+                    <span class="label">Enter the email you used for your submission</span>
+                    <input type="email" name="email" value="{{.Email}}" required placeholder="your@email.com" />
+                </label>
                 <button type="submit" class="btn btn-primary">Look Up</button>
             </form>
         </div>
@@ -53,7 +53,10 @@
                                 <span class="badge badge-outline badge-sm">{{.Urgency}}</span>
                                 <span class="badge badge-outline badge-sm">{{.TimeAvailable}} hrs/wk</span>
                                 {{if .StageCount}}
-                                <span class="badge badge-soft badge-primary badge-sm">{{.StageCount}}/9 stages complete</span>
+                                <span class="badge badge-soft badge-primary badge-sm">{{.StageCount}}/9 stages</span>
+                                {{end}}
+                                {{if .RunCount}}
+                                <span class="badge badge-soft badge-secondary badge-sm">{{.RunCount}} runs</span>
                                 {{end}}
                             </div>
 

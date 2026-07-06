@@ -3,7 +3,16 @@
 <div class="mb-6">
     <a href="/admin/projects/{{.Id}}" class="btn btn-ghost btn-sm">&larr; Back to Project</a>
     <h1 class="text-3xl font-bold mt-2">Report: {{.Project.GetString "project_title"}}</h1>
-    <p class="text-sm text-base-content/50 mt-1">Edit the markdown on the left. The preview on the right renders as the prospect will see it.</p>
+    <div class="flex items-center gap-4 mt-2">
+        <p class="text-sm text-base-content/50">Edit the markdown. Save to persist. Download as .md file.</p>
+        {{if .Runs}}
+        <select class="select select-bordered select-sm" onchange="window.location='/admin/projects/{{.Id}}/report?run='+this.value">
+            {{range .Runs}}
+            <option value="{{.Id}}" {{if eq .Id $.RunId}}selected{{end}}>Run #{{.Number}}</option>
+            {{end}}
+        </select>
+        {{end}}
+    </div>
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -12,7 +21,7 @@
             <div class="card-body">
                 <h2 class="card-title text-sm mb-2">Markdown Source</h2>
                 <form method="POST" action="/admin/projects/{{.Id}}/report">
-                    <textarea name="final_report_markdown" class="textarea textarea-bordered w-full font-mono text-sm" rows="30">{{.Report}}</textarea>
+                    <textarea name="final_report_markdown" class="textarea w-full font-mono text-sm" rows="30">{{.Report}}</textarea>
                     <div class="flex gap-2 mt-4">
                         <button type="submit" class="btn btn-primary btn-sm">Save Report</button>
                         <a href="/admin/projects/{{.Id}}/report/download" class="btn btn-secondary btn-sm">Download .md</a>

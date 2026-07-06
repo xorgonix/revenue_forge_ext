@@ -121,6 +121,7 @@ func handleDashboard(e *core.RequestEvent) error {
 		TimeAvailable string
 		Created       string
 		StageCount    int
+		RunCount      int
 	}
 
 	var projects []projectInfo
@@ -135,30 +136,33 @@ func handleDashboard(e *core.RequestEvent) error {
 		)
 		if err == nil {
 			for _, r := range records {
-		stageOutputs, _ := e.App.FindRecordsByFilter(
-			"stage_versions",
-			"project_id = {:pid}",
-			"stage_order",
-			100, 0,
-			map[string]any{"pid": r.Id},
-		)
+			stageOutputs, _ := e.App.FindRecordsByFilter(
+				"stage_versions",
+				"project_id = {:pid}",
+				"stage_order",
+				100, 0,
+				map[string]any{"pid": r.Id},
+			)
 
-				created := r.GetString("created")
-				if len(created) > 10 {
-					created = created[:10]
-				}
+			runs, _ := e.App.FindRecordsByFilter("runs", "project_id = {:pid}", "", 100, 0, map[string]any{"pid": r.Id})
 
-				projects = append(projects, projectInfo{
-					Id:            r.Id,
-					Title:         r.GetString("project_title"),
-					Description:   r.GetString("asset_description"),
-					Status:        r.GetString("status"),
-					Urgency:       r.GetString("urgency"),
-					AssetType:     r.GetString("asset_type"),
-					TimeAvailable: r.GetString("time_available"),
-					Created:       created,
-					StageCount:    len(stageOutputs),
-				})
+			created := r.GetString("created")
+			if len(created) > 10 {
+				created = created[:10]
+			}
+
+			projects = append(projects, projectInfo{
+				Id:            r.Id,
+				Title:         r.GetString("project_title"),
+				Description:   r.GetString("asset_description"),
+				Status:        r.GetString("status"),
+				Urgency:       r.GetString("urgency"),
+				AssetType:     r.GetString("asset_type"),
+				TimeAvailable: r.GetString("time_available"),
+				Created:       created,
+				StageCount:    len(stageOutputs),
+				RunCount:      len(runs),
+			})
 			}
 		}
 	}
