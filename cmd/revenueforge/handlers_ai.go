@@ -1758,8 +1758,42 @@ func handleRunResearchItem(e *core.RequestEvent) error {
 
 	cfg := loadConfig()
 	intakeJSONBytes, _ := json.MarshalIndent(makeIntakeJSON(record), "", "  ")
+	title := record.GetString("project_title")
 
-	researchPrompt := fmt.Sprintf(`## Prospect Intake Data\n\n`+"```json\n%s\n```\n\n"+`## Research Question\n\n%s\n\nReturn your findings in exhaustive detail. Use markdown tables where appropriate.`, string(intakeJSONBytes), item.GetString("question"))
+	var liveData strings.Builder
+
+	redditURL := fmt.Sprintf("https://www.reddit.com/search.json?q=%s&limit=3&sort=relevance", strings.ReplaceAll(title, " ", "+"))
+	raw := scrapeURL(redditURL)
+	if raw != "" {
+		var redditResp struct {
+			Data struct {
+				Children []struct {
+					Data struct {
+						Title       string `json:"title"`
+						Selftext    string `json:"selftext"`
+						Subreddit   string `json:"subreddit"`
+						Ups         int    `json:"ups"`
+						NumComments int    `json:"num_comments"`
+						Permalink   string `json:"permalink"`
+					} `json:"data"`
+				} `json:"children"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(raw), &redditResp); err == nil && len(redditResp.Data.Children) > 0 {
+			liveData.WriteString("## Live Reddit Data\n\n")
+			for _, child := range redditResp.Data.Children {
+				d := child.Data
+				content := d.Selftext
+				if len(content) > 200 {
+					content = content[:200] + "..."
+				}
+				liveData.WriteString(fmt.Sprintf("- **r/%s** | %d⬆️ | %d💬\n  > %s\n\n", d.Subreddit, d.Ups, d.NumComments, d.Title))
+			}
+			liveData.WriteString("---\n\n")
+		}
+	}
+
+	researchPrompt := fmt.Sprintf(`## Prospect Intake Data\n\n`+"```json\n%s\n```\n\n"+`%s## Research Question\n\n%s\n\nReturn your findings in exhaustive detail. Use markdown tables where appropriate. If live Reddit data is provided above, incorporate it into your analysis.`, string(intakeJSONBytes), liveData.String(), item.GetString("question"))
 
 	body, _ := json.Marshal(map[string]any{
 		"model":       cfg.LLMProvider.ModelName,
