@@ -167,6 +167,39 @@ func handleAdminProjectDetail(e *core.RequestEvent) error {
 		})
 	}
 
+	type panelMsgInfo struct {
+		PersonaName string
+		DisplayName string
+		Role        string
+		Content     string
+		Created     string
+	}
+	var panelMessages []panelMsgInfo
+	if runId != "" {
+		pm, _ := e.App.FindRecordsByFilter("panel_messages", "project_id = {:pid} && run_id = {:rid}", "+created", 500, 0, map[string]any{"pid": id, "rid": runId})
+		for _, m := range pm {
+			pName := m.GetString("persona_name")
+			displayName := strings.ToUpper(pName)
+			panelMessages = append(panelMessages, panelMsgInfo{
+				PersonaName: pName,
+				DisplayName: displayName,
+				Role:        m.GetString("role"),
+				Content:     m.GetString("content"),
+				Created:     m.GetString("created"),
+			})
+		}
+	}
+
+	var panelImpression string
+	var panelScore float64
+	if runId != "" {
+		runRec, _ := e.App.FindRecordById("runs", runId)
+		if runRec != nil {
+			panelImpression = runRec.GetString("panel_impression_markdown")
+			panelScore = runRec.GetFloat("panel_score")
+		}
+	}
+
 	type stageInfo struct {
 		Key          string
 		Name         string
@@ -220,16 +253,19 @@ func handleAdminProjectDetail(e *core.RequestEvent) error {
 	}
 
 	return renderTemplateData(e, map[string]any{
-		"Project":        record,
-		"Stages":         allStages,
-		"Id":             id,
-		"RunId":          runId,
-		"Runs":           runList,
-		"ResearchItems":  researchList,
-		"Error":          e.Request.URL.Query().Get("error"),
-		"PrimaryMode":    primaryMode,
-		"ActiveModes":    activeModes,
-		"ModeSummary":    modeSummary(activeModes),
+		"Project":         record,
+		"Stages":          allStages,
+		"Id":              id,
+		"RunId":           runId,
+		"Runs":            runList,
+		"ResearchItems":   researchList,
+		"PanelMessages":   panelMessages,
+		"PanelImpression": panelImpression,
+		"PanelScore":      panelScore,
+		"Error":           e.Request.URL.Query().Get("error"),
+		"PrimaryMode":     primaryMode,
+		"ActiveModes":     activeModes,
+		"ModeSummary":     modeSummary(activeModes),
 	}, "layout.html", "admin/project.html")
 }
 
@@ -1213,5 +1249,330 @@ var (
 	lastPrompt string
 	lastInput  string
 )
+
+func handleConvenePanel(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	run, err := getOrCreateCurrentRun(e.App, id)
+	if err != nil {
+		return e.InternalServerError("failed to create run", err)
+	}
+
+	run.Set("status", "panel_review")
+	run.Set("operator_notes_snapshot", record.GetString("operator_notes"))
+	run.Set("operator_strategy_notes_snapshot", record.GetString("operator_strategy_notes"))
+	run.Set("operator_constraints_snapshot", record.GetString("operator_constraints"))
+	e.App.Save(run)
+
+	intakeJSONBytes, _ := json.MarshalIndent(makeIntakeJSON(record), "", "  ")
+	primaryMode := projectPrimaryMode(record)
+	activeModes := projectActiveModes(record)
+
+	modeContext := ""
+	if len(activeModes) > 1 {
+		modeContext = fmt.Sprintf("\n\nThis is a HYBRID case. Active lenses: %s. Primary: %s.", modeSummary(activeModes), modeLabel(primaryMode))
+	} else {
+		modeContext = fmt.Sprintf("\n\nThis is a %s case.", modeSummary(activeModes))
+	}
+
+	panelPrompt := fmt.Sprintf(`Review this Revenue Forge submission.
+
+## Prospect Intake Data
+
+`+"```json\n%s\n```"+`
+
+## Operator Notes
+
+%s
+
+## Strategic Insight
+
+%s
+
+## Constraints
+
+%s
+%s
+
+Begin the panel discussion now.`,
+		string(intakeJSONBytes),
+		record.GetString("operator_notes"),
+		record.GetString("operator_strategy_notes"),
+		record.GetString("operator_constraints"),
+		modeContext,
+	)
+
+	cfg := loadConfig()
+	body, _ := json.Marshal(map[string]any{
+		"model":       cfg.LLMProvider.ModelName,
+		"temperature": 0.85,
+		"max_tokens":  6000,
+		"messages": []map[string]string{
+			{"role": "system", "content": panelSystemPrompt},
+			{"role": "user", "content": panelPrompt},
+		},
+	})
+
+	client := &http.Client{Timeout: 8 * time.Minute}
+	resp, err := client.Post(cfg.LLMProvider.BaseURL, "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, run.Id, url.QueryEscape("Panel call failed: "+err.Error())))
+	}
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil || len(result.Choices) == 0 {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, run.Id, url.QueryEscape("Panel returned no valid response")))
+	}
+
+	panelOutput := result.Choices[0].Message.Content
+	savePanelTranscript(e.App, id, run.Id, panelOutput)
+
+	transcriptJSON, _ := json.Marshal(panelOutput)
+	run.Set("panel_transcript_json", transcriptJSON)
+	e.App.Save(run)
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#panel-card", id, run.Id))
+}
+
+func handlePanelReply(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	runId := e.Request.URL.Query().Get("run")
+
+	if err := e.Request.ParseForm(); err != nil {
+		return e.BadRequestError("invalid form", err)
+	}
+
+	reply := strings.TrimSpace(e.Request.FormValue("reply"))
+	if reply == "" {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#panel-card", id, runId))
+	}
+
+	savePanelMessage(e.App, id, runId, "user", "user", reply)
+
+	transcript := loadPanelTranscript(e.App, id, runId)
+
+	cfg := loadConfig()
+	body, _ := json.Marshal(map[string]any{
+		"model":       cfg.LLMProvider.ModelName,
+		"temperature": 0.85,
+		"max_tokens":  6000,
+		"messages": []map[string]string{
+			{"role": "system", "content": panelSystemPrompt + "\n\n" + panelContinuePrompt},
+			{"role": "user", "content": fmt.Sprintf("### Prior Panel Transcript\n\n%s\n\n### Operator Reply\n\n%s\n\nContinue the panel discussion, responding to the operator's points.", transcript, reply)},
+		},
+	})
+
+	client := &http.Client{Timeout: 8 * time.Minute}
+	resp, err := client.Post(cfg.LLMProvider.BaseURL, "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, runId, url.QueryEscape("Panel call failed: "+err.Error())))
+	}
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil || len(result.Choices) == 0 {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, runId, url.QueryEscape("Panel returned no valid response")))
+	}
+
+	savePanelTranscript(e.App, id, runId, result.Choices[0].Message.Content)
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#panel-card", id, runId))
+}
+
+func handlePanelFinalize(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	runId := e.Request.URL.Query().Get("run")
+
+	run, err := e.App.FindRecordById("runs", runId)
+	if err != nil {
+		return e.NotFoundError("run not found", err)
+	}
+
+	transcript := loadPanelTranscript(e.App, id, runId)
+
+	cfg := loadConfig()
+	body, _ := json.Marshal(map[string]any{
+		"model":       cfg.LLMProvider.ModelName,
+		"temperature": 0.7,
+		"max_tokens":  4000,
+		"messages": []map[string]string{
+			{"role": "system", "content": panelFinalizePrompt},
+			{"role": "user", "content": fmt.Sprintf("## Full Panel Transcript\n\n%s\n\nDeliver the final verdict in the exact format specified.", transcript)},
+		},
+	})
+
+	client := &http.Client{Timeout: 8 * time.Minute}
+	resp, err := client.Post(cfg.LLMProvider.BaseURL, "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, runId, url.QueryEscape("Panel finalize failed: "+err.Error())))
+	}
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil || len(result.Choices) == 0 {
+		return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s&error=%s", id, runId, url.QueryEscape("Panel finalize returned no valid response")))
+	}
+
+	verdict := result.Choices[0].Message.Content
+	run.Set("panel_instructions_markdown", verdict)
+
+	impression := extractSection(verdict, "PANEL IMPRESSION")
+	if impression != "" {
+		run.Set("panel_impression_markdown", impression)
+	}
+
+	scoreStr := extractField(verdict, "PANEL SCORE:")
+	if scoreStr != "" {
+		var score float64
+		scoreStr = strings.TrimSpace(strings.Split(scoreStr, "/")[0])
+		fmt.Sscanf(scoreStr, "%f", &score)
+		run.Set("panel_score", score)
+	}
+
+	run.Set("status", "complete")
+	e.App.Save(run)
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s?run=%s#panel-card", id, runId))
+}
+
+func extractField(text, prefix string) string {
+	idx := strings.Index(text, prefix)
+	if idx < 0 {
+		return ""
+	}
+	rest := text[idx+len(prefix):]
+	end := strings.IndexByte(rest, '\n')
+	if end < 0 {
+		return strings.TrimSpace(rest)
+	}
+	return strings.TrimSpace(rest[:end])
+}
+
+func savePanelTranscript(app core.App, projectId, runId, content string) {
+	lines := strings.Split(content, "\n")
+	var currentPersona string
+	var currentContent strings.Builder
+
+	personaPatterns := map[string]string{
+		"MORGAN": "morgan",
+		"DIANA":  "diana",
+		"VICTOR": "victor",
+		"SASHA":  "sasha",
+		"RAJ":    "raj",
+	}
+
+	for _, line := range lines {
+		matched := false
+		for pattern, key := range personaPatterns {
+			if strings.HasPrefix(strings.TrimSpace(line), "**"+pattern+"**") {
+				if currentPersona != "" && currentContent.Len() > 0 {
+					savePanelMessage(app, projectId, runId, currentPersona, "panel_member", strings.TrimSpace(currentContent.String()))
+					currentContent.Reset()
+				}
+				currentPersona = key
+
+				text := line
+				for _, p := range []string{"**MORGAN**", "**DIANA**", "**VICTOR**", "**SASHA**", "**RAJ**"} {
+					text = strings.Replace(text, p, "", 1)
+				}
+				for _, e := range []string{"📊:", "📣:", "🔥:", "🎯:", "🔧:"} {
+					idx := strings.Index(text, e)
+					if idx >= 0 {
+						text = text[idx+len(e):]
+					}
+				}
+				text = strings.TrimSpace(text)
+				currentContent.WriteString(text)
+				matched = true
+				break
+			}
+		}
+		if !matched && currentPersona != "" {
+			currentContent.WriteString("\n" + line)
+		}
+	}
+
+	if currentPersona != "" && currentContent.Len() > 0 {
+		savePanelMessage(app, projectId, runId, currentPersona, "panel_member", strings.TrimSpace(currentContent.String()))
+	}
+}
+
+func savePanelMessage(app core.App, projectId, runId, personaName, role, content string) {
+	collection, err := app.FindCollectionByNameOrId("panel_messages")
+	if err != nil {
+		return
+	}
+	rec := core.NewRecord(collection)
+	rec.Set("project_id", projectId)
+	rec.Set("run_id", runId)
+	rec.Set("persona_name", personaName)
+	rec.Set("role", role)
+	rec.Set("content", content)
+	app.Save(rec)
+}
+
+func loadPanelTranscript(app core.App, projectId, runId string) string {
+	messages, err := app.FindRecordsByFilter("panel_messages", "project_id = {:pid} && run_id = {:rid}", "+created", 500, 0, map[string]any{"pid": projectId, "rid": runId})
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, m := range messages {
+		persona := m.GetString("persona_name")
+		role := m.GetString("role")
+		content := m.GetString("content")
+		if role == "user" {
+			b.WriteString(fmt.Sprintf("**OPERATOR**: %s\n\n", content))
+		} else {
+			emoji := personaEmoji(persona)
+			b.WriteString(fmt.Sprintf("**%s** %s: %s\n\n", strings.ToUpper(persona), emoji, content))
+		}
+	}
+	return b.String()
+}
+
+func personaEmoji(persona string) string {
+	switch persona {
+	case "morgan":
+		return "📊"
+	case "diana":
+		return "📣"
+	case "victor":
+		return "🔥"
+	case "sasha":
+		return "🎯"
+	case "raj":
+		return "🔧"
+	default:
+		return "💬"
+	}
+}
 
 

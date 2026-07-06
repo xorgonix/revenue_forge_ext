@@ -39,6 +39,9 @@ func setupRoutes(se *core.ServeEvent) {
 	r.GET("/admin/projects/{id}/report", handleReport).BindFunc(requireAuth)
 	r.POST("/admin/projects/{id}/report", handleSaveReport).BindFunc(requireAuth)
 	r.GET("/admin/projects/{id}/report/download", handleDownloadReport).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/convene-panel", handleConvenePanel).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/panel-reply", handlePanelReply).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/panel-finalize", handlePanelFinalize).BindFunc(requireAuth)
 
 	// Dashboard (public - requires only email lookup)
 	r.GET("/dashboard", handleDashboard)
