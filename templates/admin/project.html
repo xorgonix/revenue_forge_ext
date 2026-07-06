@@ -257,6 +257,11 @@
                     <div class="chat chat-end">
                         <div class="chat-bubble chat-bubble-info text-sm whitespace-pre-wrap">{{.Content}}</div>
                     </div>
+                    {{else if eq .Role "system"}}
+                    <div class="panel-line panel-system">
+                        <div class="panel-verdict-render text-sm text-base-content/70"></div>
+                        <textarea class="hidden panel-system-md-src">{{.Content}}</textarea>
+                    </div>
                     {{else}}
                     <div class="panel-line panel-{{.PersonaName}}">
                         <strong class="panel-name-{{.PersonaName}}">{{.DisplayName}}</strong> {{.Content}}
@@ -349,15 +354,13 @@
                             <div class="flex items-center gap-2">
                                 <span class="badge badge-sm">{{.Order}}</span>
                                 <span class="font-medium">{{.Name}}</span>
-                                {{if .HasOutput}}
-                                <label class="flex items-center gap-1 cursor-pointer ml-2" title="Include this stage in Run All">
+                                <label class="flex items-center gap-1 cursor-pointer ml-2 stage-regen-label {{if not .HasOutput}}hidden{{end}}" title="Include this stage in Run All">
                                     <input type="checkbox" class="checkbox checkbox-xs" {{if .Regenerate}}checked{{end}} onchange="toggleRegenerate('{{.Key}}', this.checked)" />
                                     <span class="text-xs text-base-content/50">Regen</span>
                                 </label>
-                                {{end}}
                             </div>
                             <div class="flex gap-1">
-                                <div class="stage-controls {{if not .HasOutput}}hidden{{end}} flex gap-1">
+                                <div class="stage-controls flex gap-1 {{if not .HasOutput}}hidden{{end}}">
                                     <button type="button" onclick="showPreview('{{.Key}}')" class="btn btn-xs btn-ghost">Preview</button>
                                     <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/format?run={{$.RunId}}" style="display:inline">
                                         <button type="submit" class="btn btn-xs btn-outline">Fmt</button>
@@ -370,10 +373,10 @@
                             </div>
                         </div>
                         <div class="stage-loading {{if .HasOutput}}hidden{{end}} mb-2"></div>
-                        {{if .HasOutput}}
-                        <textarea class="hidden" id="stage-md-{{.Key}}">{{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}</textarea>
+                        <div class="not-yet-generated text-sm text-base-content/50 italic {{if .HasOutput}}hidden{{end}}">Not yet generated.</div>
+                        <textarea class="hidden stage-md-src" id="stage-md-{{.Key}}">{{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}</textarea>
                         <div class="stage-output text-sm text-base-content/70 max-h-60 overflow-y-auto mb-2" id="stage-{{.Key}}-output"></div>
-                        <details class="text-xs">
+                        <details class="text-xs stage-edit-details {{if not .HasOutput}}hidden{{end}}">
                             <summary class="cursor-pointer text-base-content/50">Edit output</summary>
                             <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/edit?run={{$.RunId}}" class="mt-2 space-y-2">
                                 <div class="flex items-center justify-between">
@@ -389,9 +392,6 @@
                                 <button type="submit" class="btn btn-xs btn-primary">Save Edits</button>
                             </form>
                         </details>
-                        {{else}}
-                        <div class="not-yet-generated text-sm text-base-content/50 italic">Not yet generated.</div>
-                        {{end}}
                     </div>
                     {{end}}
                 </div>
@@ -509,6 +509,13 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('panel-verdict-content').innerHTML = marked.parse(verdictMd.value);
     }
 
+    document.querySelectorAll('.panel-system-md-src').forEach(function(el) {
+        if (el.value.trim()) {
+            var renderEl = el.parentElement.querySelector('.panel-verdict-render');
+            if (renderEl) renderEl.innerHTML = marked.parse(el.value);
+        }
+    });
+
     var impressionMd = document.getElementById('panel-impression-md');
     if (impressionMd && impressionMd.value.trim()) {
         document.getElementById('panel-impression-content').innerHTML = marked.parse(impressionMd.value);
@@ -605,11 +612,7 @@ function streamRunAll() {
         var data = JSON.parse(e.data);
         var card = document.getElementById('stage-' + data.key);
         if (!card) return;
-        var loading = card.querySelector('.stage-loading');
-        if (loading) {
-            loading.classList.remove('hidden');
-            loading.innerHTML = '<div class="text-sm text-base-content/40 italic">Already complete — skipped</div>';
-        }
+        showStageControls(card);
     });
 
     evtSource.addEventListener('stage_completed', function(e) {
@@ -628,11 +631,9 @@ function streamRunAll() {
         if (mdTextarea) mdTextarea.value = data.output || '';
 
         var notYet = card.querySelector('.not-yet-generated');
-        if (notYet) notYet.remove();
+        if (notYet) notYet.classList.add('hidden');
 
-        // Show the regenerate + preview + edit controls
-        var controls = card.querySelector('.stage-controls');
-        if (controls) controls.classList.remove('hidden');
+        showStageControls(card);
     });
 
     evtSource.addEventListener('stage_error', function(e) {
@@ -661,6 +662,19 @@ function streamRunAll() {
     };
 }
 
+function showStageControls(card) {
+    var controls = card.querySelector('.stage-controls');
+    if (controls) controls.classList.remove('hidden');
+    var regen = card.querySelector('.stage-regen-label');
+    if (regen) regen.classList.remove('hidden');
+    var edit = card.querySelector('.stage-edit-details');
+    if (edit) edit.classList.remove('hidden');
+    var loading = card.querySelector('.stage-loading');
+    if (loading) loading.classList.add('hidden');
+    var notYet = card.querySelector('.not-yet-generated');
+    if (notYet) notYet.classList.add('hidden');
+}
+
 function streamRunStage(stageKey) {
     var runId = new URLSearchParams(window.location.search).get('run') || '{{.RunId}}';
     var url = '/admin/projects/{{.Id}}/run-stage-stream/' + stageKey + '?run=' + runId;
@@ -687,14 +701,7 @@ function streamRunStage(stageKey) {
         var mdTextarea = document.getElementById('stage-md-' + data.key);
         if (mdTextarea) mdTextarea.value = data.output || '';
 
-        var notYet = card.querySelector('.not-yet-generated');
-        if (notYet) notYet.remove();
-
-        var controls = card.querySelector('.stage-controls');
-        if (controls) controls.classList.remove('hidden');
-
-        var loadingEl = card.querySelector('.stage-loading');
-        if (loadingEl) loadingEl.classList.add('hidden');
+        showStageControls(card);
     });
 
     evtSource.addEventListener('stage_error', function(e) {
@@ -766,11 +773,22 @@ window.addEventListener('scroll', function() {
 .panel-victor { border-left: 3px solid #ef4444; padding: .5rem .75rem; margin-bottom: .25rem; border-radius: 0 .5rem .5rem 0; background: rgba(239, 68, 68, .06); }
 .panel-sasha { border-left: 3px solid #22c55e; padding: .5rem .75rem; margin-bottom: .25rem; border-radius: 0 .5rem .5rem 0; background: rgba(34, 197, 94, .06); }
 .panel-raj { border-left: 3px solid #a855f7; padding: .5rem .75rem; margin-bottom: .25rem; border-radius: 0 .5rem .5rem 0; background: rgba(168, 85, 247, .06); }
+.panel-system { border-left: 3px solid #fbbf24; padding: .5rem .75rem; margin-bottom: .25rem; border-radius: 0 .5rem .5rem 0; background: rgba(251, 191, 36, .06); }
 .panel-name-morgan { color: #60a5fa; }
 .panel-name-diana { color: #fb923c; }
 .panel-name-victor { color: #f87171; }
 .panel-name-sasha { color: #4ade80; }
 .panel-name-raj { color: #c084fc; }
+.panel-verdict-render h1 { font-size: 1.25rem; font-weight: 700; margin-top: .75rem; margin-bottom: .5rem; }
+.panel-verdict-render h2 { font-size: 1.1rem; font-weight: 600; margin-top: .5rem; margin-bottom: .5rem; }
+.panel-verdict-render h3 { font-size: 1rem; font-weight: 600; margin-top: .5rem; margin-bottom: .25rem; }
+.panel-verdict-render p { margin-bottom: .5rem; line-height: 1.6; }
+.panel-verdict-render ul, .panel-verdict-render ol { margin-left: 1.25rem; margin-bottom: .5rem; }
+.panel-verdict-render li { margin-bottom: .125rem; }
+.panel-verdict-render strong { font-weight: 600; }
+.panel-verdict-render table { width: 100%; border-collapse: collapse; margin-bottom: .5rem; font-size: .8rem; }
+.panel-verdict-render th, .panel-verdict-render td { border: 1px solid oklch(var(--bc) / 0.2); padding: .375rem .5rem; text-align: left; }
+.panel-verdict-render th { background: oklch(var(--b2)); font-weight: 600; }
 .panel-chat .whitespace-pre-wrap { white-space: pre-wrap; }
 </style>
 {{end}}
