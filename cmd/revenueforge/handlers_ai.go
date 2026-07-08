@@ -2199,4 +2199,33 @@ func personaEmoji(persona string) string {
 	}
 }
 
+func migratePanelTranscripts(app core.App) {
+	runs, err := app.FindRecordsByFilter("runs", "panel_transcript_json != ''", "", 0, 0)
+	if err != nil {
+		return
+	}
+
+	for _, run := range runs {
+		projectId := run.GetString("project_id")
+		runId := run.Id
+
+		existing, _ := app.FindRecordsByFilter("panel_messages", "run_id = {:rid}", "", 1, 0, map[string]any{"rid": runId})
+		if len(existing) > 0 {
+			continue
+		}
+
+		var transcript string
+		raw := run.GetString("panel_transcript_json")
+		if raw == "" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(raw), &transcript); err != nil {
+			transcript = raw
+		}
+		if transcript != "" {
+			savePanelTranscript(app, projectId, runId, transcript)
+		}
+	}
+}
+
 

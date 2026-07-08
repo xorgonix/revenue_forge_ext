@@ -1,0 +1,14 @@
+{
+  "server": {
+    "address": "127.0.0.1",
+    "port": "8094",
+    "email": "mik@mik.mik",
+    "password": "1234567890"
+  },
+  "llm_provider": {
+    "api_key": "none",
+    "base_url": "http://192.168.1.138:1234/v1/chat/completions",
+    "model_name": "gemma-4-12b-it",
+    "temperature": 0.6
+  }
+}

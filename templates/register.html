@@ -1,0 +1,40 @@
+{{define "title"}}Revenue Forge — Register{{end}}
+{{define "body"}}
+<div class="hero min-h-[50vh]">
+    <div class="hero-content">
+        <div class="card bg-base-100 shadow-sm w-96">
+            <div class="card-body">
+                <h2 class="card-title text-center w-full">Create Account</h2>
+                {{if .Error}}
+                <div class="alert alert-error alert-sm mb-2">
+                    <span>{{.Error}}</span>
+                </div>
+                {{end}}
+                <form method="POST" action="/register" class="space-y-4">
+                    <label class="input w-full">
+                        <span class="label">Name</span>
+                        <input type="text" name="name" placeholder="Your Name" />
+                    </label>
+                    <label class="input w-full">
+                        <span class="label">Email</span>
+                        <input type="email" name="email" required placeholder="your@email.com" />
+                    </label>
+                    <label class="input w-full">
+                        <span class="label">Password</span>
+                        <input type="password" name="password" required placeholder="Min 8 characters" />
+                    </label>
+                    <label class="input w-full">
+                        <span class="label">Confirm Password</span>
+                        <input type="password" name="password_confirm" required placeholder="Repeat password" />
+                    </label>
+                    <button type="submit" class="btn btn-primary w-full">Create Account</button>
+                </form>
+                
+                <p class="text-center text-sm mt-4">
+                    Already have an account? <a href="/login" class="link">Login</a>
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+{{end}}

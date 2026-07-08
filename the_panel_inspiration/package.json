@@ -1,0 +1,7 @@
+{
+  "name": "the-panel",
+  "version": "0.1.0",
+  "scripts": {
+    "build": "bun run build.js"
+  }
+}

@@ -1,0 +1,3387 @@
+===== /d/Dev/revenue_forge/cmd/revenueforge/handlers_admin.go =====
+package main
+
+import (
+	"fmt"
+
+	"github.com/pocketbase/pocketbase/core"
+)
+
+func handleAdminProjects(e *core.RequestEvent) error {
+	statusFilter := e.Request.URL.Query().Get("status")
+	search := e.Request.URL.Query().Get("search")
+
+	filter := ""
+	params := map[string]any{}
+
+	if statusFilter != "" {
+		filter = "status = {:status}"
+		params["status"] = statusFilter
+	}
+	if search != "" {
+		cond := "(prospect_name ~ {:q} || project_title ~ {:q} || prospect_email ~ {:q})"
+		if filter != "" {
+			filter += " && " + cond
+		} else {
+			filter = cond
+		}
+		params["q"] = search
+	}
+
+	records, err := e.App.FindRecordsByFilter("projects", filter, "-created", 100, 0, params)
+	if err != nil {
+		records = []*core.Record{}
+	}
+
+	type projectRow struct {
+		Id            string
+		Title         string
+		ProspectName  string
+		Email         string
+		Status        string
+		Urgency       string
+		AssetType     string
+		StageProgress string
+		Created       string
+	}
+
+	var rows []projectRow
+	for _, r := range records {
+		stageOutputs, _ := e.App.FindRecordsByFilter("stage_outputs", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": r.Id})
+		stageCount := len(stageOutputs)
+		progress := fmt.Sprintf("%d/9", stageCount)
+
+		created := r.GetString("created")
+		if len(created) > 10 {
+			created = created[:10]
+		}
+
+		rows = append(rows, projectRow{
+			Id:            r.Id,
+			Title:         r.GetString("project_title"),
+			ProspectName:  r.GetString("prospect_name"),
+			Email:         r.GetString("prospect_email"),
+			Status:        r.GetString("status"),
+			Urgency:       r.GetString("urgency"),
+			AssetType:     r.GetString("asset_type"),
+			StageProgress: progress,
+			Created:       created,
+		})
+	}
+
+	return renderTemplateData(e, map[string]any{
+		"Projects":      rows,
+		"StatusFilter":  statusFilter,
+		"Search":        search,
+	}, "layout.html", "admin/projects.html")
+}
+
+
+===== /d/Dev/revenue_forge/cmd/revenueforge/handlers_ai.go =====
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/pocketbase/pocketbase/core"
+)
+
+type Config struct {
+	AiEndpoint    string  `json:"ai_endpoint"`
+	AiModel       string  `json:"ai_model"`
+	AiTemperature float64 `json:"ai_temperature"`
+}
+
+var config *Config
+
+func loadConfig() *Config {
+	if config != nil {
+		return config
+	}
+	data, err := os.ReadFile("config.json")
+	if err != nil {
+		panic("config.json not found — create it with ai_endpoint, ai_model, and ai_temperature")
+	}
+	cfg := &Config{}
+	if err := json.Unmarshal(data, cfg); err != nil {
+		panic("config.json is invalid: " + err.Error())
+	}
+	if cfg.AiEndpoint == "" || cfg.AiModel == "" {
+		panic("config.json must include ai_endpoint and ai_model")
+	}
+	config = cfg
+	return config
+}
+
+func handleAdminProjectDetail(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	stageOutputs, _ := e.App.FindRecordsByFilter("stage_outputs", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": id})
+	stages := map[string]*core.Record{}
+	for _, s := range stageOutputs {
+		stages[s.GetString("stage_name")] = s
+	}
+
+	type stageInfo struct {
+		Key          string
+		Name         string
+		Order        int
+		HasOutput    bool
+		Output       string
+		EditedOutput string
+		Notes        string
+		Prompt       string
+		PriorOutput  string
+	}
+
+	allStages := []stageInfo{
+		{Key: "asset_extraction", Name: "Asset Extraction", Order: 1},
+		{Key: "commercial_interpretation", Name: "Commercial Interpretation", Order: 2},
+		{Key: "buyer_mapping", Name: "Buyer Mapping", Order: 3},
+		{Key: "revenue_paths", Name: "Revenue Paths", Order: 4},
+		{Key: "recommended_offer", Name: "Recommended First Offer", Order: 5},
+		{Key: "sales_angle", Name: "Sales Angle", Order: 6},
+		{Key: "pricing_risk", Name: "Pricing & Risk", Order: 7},
+		{Key: "content_outreach", Name: "Content & Outreach Plan", Order: 8},
+		{Key: "final_synthesis", Name: "Final Synthesis", Order: 9},
+	}
+
+	intakeJSONBytes, _ := json.MarshalIndent(makeIntakeJSON(record), "", "  ")
+	var priorOutputs strings.Builder
+
+	for i := range allStages {
+		if s, ok := stages[allStages[i].Key]; ok {
+			allStages[i].HasOutput = true
+			allStages[i].Output = s.GetString("ai_output_markdown")
+			allStages[i].EditedOutput = s.GetString("operator_edited_output")
+			allStages[i].Notes = s.GetString("operator_notes")
+
+			output := allStages[i].EditedOutput
+			if output == "" {
+				output = allStages[i].Output
+			}
+			priorOutputs.WriteString(fmt.Sprintf("### %s\n\n%s\n\n", allStages[i].Key, output))
+			allStages[i].PriorOutput = output
+		}
+
+		_, fullPrompt := buildPrompt(allStages[i].Key, string(intakeJSONBytes), priorOutputs.String(), record.GetString("operator_notes"), record.GetString("operator_strategy_notes"), record.GetString("operator_constraints"))
+		allStages[i].Prompt = fullPrompt
+	}
+
+	return renderTemplateData(e, map[string]any{
+		"Project": record,
+		"Stages":  allStages,
+		"Id":      id,
+	}, "layout.html", "admin/project.html")
+}
+
+func handleSaveNotes(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	if err := e.Request.ParseForm(); err != nil {
+		return e.BadRequestError("invalid form", err)
+	}
+
+	record.Set("operator_notes", e.Request.FormValue("operator_notes"))
+	record.Set("operator_strategy_notes", e.Request.FormValue("operator_strategy_notes"))
+	record.Set("operator_constraints", e.Request.FormValue("operator_constraints"))
+
+	if e.Request.FormValue("status") != "" {
+		record.Set("status", e.Request.FormValue("status"))
+	}
+
+	if err := e.App.Save(record); err != nil {
+		return e.InternalServerError("failed to save notes", err)
+	}
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s", id))
+}
+
+func handleRunStage(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	stage := e.Request.PathValue("stage")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	stageOrder := getStageOrder(stage)
+
+	existing, _ := e.App.FindRecordsByFilter(
+		"stage_outputs",
+		"project_id = {:pid} && stage_name = {:stage}",
+		"",
+		1, 0,
+		map[string]any{"pid": id, "stage": stage},
+	)
+	if len(existing) > 0 {
+		e.App.Delete(existing[0])
+	}
+
+	priorOutputs, _ := e.App.FindRecordsByFilter(
+		"stage_outputs",
+		"project_id = {:pid} && stage_order < {:order}",
+		"stage_order",
+		100, 0,
+		map[string]any{"pid": id, "order": stageOrder},
+	)
+
+	aiOutput, err := callAI(stage, record, priorOutputs)
+	if err != nil {
+		return e.InternalServerError("AI call failed: "+err.Error(), nil)
+	}
+
+	collection, _ := e.App.FindCollectionByNameOrId("stage_outputs")
+	newRecord := core.NewRecord(collection)
+	newRecord.Set("project_id", id)
+	newRecord.Set("stage_name", stage)
+	newRecord.Set("stage_order", stageOrder)
+	newRecord.Set("prompt_used", lastPrompt)
+	newRecord.Set("input_used", lastInput)
+	newRecord.Set("ai_output_markdown", aiOutput)
+
+	if err := e.App.Save(newRecord); err != nil {
+		return e.InternalServerError("failed to save stage output", err)
+	}
+
+	if record.GetString("status") == "new" {
+		record.Set("status", "reviewing")
+		e.App.Save(record)
+	}
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s#stage-%s", id, stage))
+}
+
+func handleRunAll(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	stageOrder := []int{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	stageNames := []string{
+		"asset_extraction", "commercial_interpretation", "buyer_mapping",
+		"revenue_paths", "recommended_offer", "sales_angle",
+		"pricing_risk", "content_outreach", "final_synthesis",
+	}
+
+	for i, order := range stageOrder {
+		stage := stageNames[i]
+
+		existing, _ := e.App.FindRecordsByFilter(
+			"stage_outputs",
+			"project_id = {:pid} && stage_name = {:stage}",
+			"", 1, 0,
+			map[string]any{"pid": id, "stage": stage},
+		)
+		if len(existing) > 0 {
+			continue
+		}
+
+		priorOutputs, _ := e.App.FindRecordsByFilter(
+			"stage_outputs",
+			"project_id = {:pid} && stage_order < {:order}",
+			"stage_order", 100, 0,
+			map[string]any{"pid": id, "order": order},
+		)
+
+		aiOutput, err := callAI(stage, record, priorOutputs)
+		if err != nil {
+			continue
+		}
+
+		collection, _ := e.App.FindCollectionByNameOrId("stage_outputs")
+		newRecord := core.NewRecord(collection)
+		newRecord.Set("project_id", id)
+		newRecord.Set("stage_name", stage)
+		newRecord.Set("stage_order", order)
+		newRecord.Set("prompt_used", lastPrompt)
+		newRecord.Set("input_used", lastInput)
+		newRecord.Set("ai_output_markdown", aiOutput)
+		e.App.Save(newRecord)
+	}
+
+	record.Set("status", "complete")
+	e.App.Save(record)
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s#stage-final_synthesis", id))
+}
+
+func handleEditStageOutput(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	stage := e.Request.PathValue("stage")
+
+	if err := e.Request.ParseForm(); err != nil {
+		return e.BadRequestError("invalid form", err)
+	}
+
+	existing, err := e.App.FindRecordsByFilter(
+		"stage_outputs",
+		"project_id = {:pid} && stage_name = {:stage}",
+		"", 1, 0,
+		map[string]any{"pid": id, "stage": stage},
+	)
+	if err != nil || len(existing) == 0 {
+		return e.NotFoundError("stage output not found", nil)
+	}
+
+	record := existing[0]
+	record.Set("operator_edited_output", e.Request.FormValue("operator_edited_output"))
+	record.Set("operator_notes", e.Request.FormValue("operator_notes"))
+
+	if err := e.App.Save(record); err != nil {
+		return e.InternalServerError("failed to save edits", err)
+	}
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s#stage-%s", id, stage))
+}
+
+func handleReport(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	stageOutputs, _ := e.App.FindRecordsByFilter("stage_outputs", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": id})
+	stages := map[string]string{}
+	for _, s := range stageOutputs {
+		output := s.GetString("operator_edited_output")
+		if output == "" {
+			output = s.GetString("ai_output_markdown")
+		}
+		stages[s.GetString("stage_name")] = output
+	}
+
+	report := record.GetString("final_report_markdown")
+	if report == "" {
+		report = generateReport(record, stages)
+	}
+
+	return renderTemplateData(e, map[string]any{
+		"Project": record,
+		"Report":  report,
+		"Id":      id,
+	}, "layout.html", "admin/report.html")
+}
+
+func handleSaveReport(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	if err := e.Request.ParseForm(); err != nil {
+		return e.BadRequestError("invalid form", err)
+	}
+
+	record.Set("final_report_markdown", e.Request.FormValue("final_report_markdown"))
+	record.Set("status", "complete")
+
+	if err := e.App.Save(record); err != nil {
+		return e.InternalServerError("failed to save report", err)
+	}
+
+	return e.Redirect(http.StatusSeeOther, fmt.Sprintf("/admin/projects/%s/report", id))
+}
+
+func handleDownloadReport(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	report := record.GetString("final_report_markdown")
+	if report == "" {
+		return e.NotFoundError("no report available", nil)
+	}
+
+	filename := fmt.Sprintf("revenue-forge-report-%s.md", record.GetString("project_title"))
+	filename = strings.ReplaceAll(filename, " ", "-")
+	filename = strings.ToLower(filename)
+
+	e.Response.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	e.Response.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	return e.String(http.StatusOK, report)
+}
+
+func getStageOrder(stage string) int {
+	order := map[string]int{
+		"asset_extraction":          1,
+		"commercial_interpretation": 2,
+		"buyer_mapping":             3,
+		"revenue_paths":             4,
+		"recommended_offer":         5,
+		"sales_angle":               6,
+		"pricing_risk":              7,
+		"content_outreach":          8,
+		"final_synthesis":           9,
+	}
+	if o, ok := order[stage]; ok {
+		return o
+	}
+	return 0
+}
+
+func generateReport(record *core.Record, stages map[string]string) string {
+	title := record.GetString("project_title")
+	name := record.GetString("prospect_name")
+	desc := record.GetString("asset_description")
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Asset-to-Offer Map: %s\n\n", title)
+	fmt.Fprintf(&b, "**Prospect:** %s\n\n", name)
+	fmt.Fprintf(&b, "**Asset Description:** %s\n\n", desc)
+	b.WriteString("---\n\n")
+
+	stageOrder := []struct{ Key, Title string }{
+		{"asset_extraction", "1. Asset Summary"},
+		{"commercial_interpretation", "2. Commercial Interpretation"},
+		{"buyer_mapping", "3. Buyer Map"},
+		{"revenue_paths", "4. Revenue Path Options"},
+		{"recommended_offer", "5. Recommended First Offer"},
+		{"sales_angle", "6. Sales Angle"},
+		{"content_outreach", "7. 30-Day Experiment"},
+		{"final_synthesis", "8. Risks And Assumptions"},
+	}
+
+	for _, s := range stageOrder {
+		fmt.Fprintf(&b, "## %s\n\n", s.Title)
+		if output, ok := stages[s.Key]; ok && output != "" {
+			b.WriteString(output)
+			b.WriteString("\n\n")
+		} else {
+			b.WriteString("*Not yet generated.*\n\n")
+		}
+	}
+
+	b.WriteString("## 9. Next 7 Actions\n\n")
+	b.WriteString("*To be completed after final synthesis.*\n")
+
+	return b.String()
+}
+
+func makeIntakeJSON(record *core.Record) map[string]any {
+	return map[string]any{
+		"prospect_name":              record.GetString("prospect_name"),
+		"prospect_email":             record.GetString("prospect_email"),
+		"project_title":              record.GetString("project_title"),
+		"asset_description":          record.GetString("asset_description"),
+		"asset_type":                 record.GetString("asset_type"),
+		"asset_origin":               record.GetString("asset_origin"),
+		"who_might_care":             record.GetString("who_might_care"),
+		"current_audience":           record.GetString("current_audience"),
+		"existing_proof":             record.GetString("existing_proof"),
+		"current_blockers":           record.GetString("current_blockers"),
+		"previous_attempts":          record.GetString("previous_attempts"),
+		"time_available":             record.GetString("time_available"),
+		"preferred_revenue_model":    record.GetString("preferred_revenue_model"),
+		"urgency":                    record.GetString("urgency"),
+		"operator_notes":             record.GetString("operator_notes"),
+		"operator_strategy_notes":    record.GetString("operator_strategy_notes"),
+		"operator_constraints":       record.GetString("operator_constraints"),
+	}
+}
+
+func callAI(stage string, project *core.Record, priorOutputs []*core.Record) (string, error) {
+	intakeJSON := makeIntakeJSON(project)
+	intakeJSONBytes, _ := json.MarshalIndent(intakeJSON, "", "  ")
+
+	var priorText strings.Builder
+	for _, p := range priorOutputs {
+		priorText.WriteString(fmt.Sprintf("### %s\n\n", p.GetString("stage_name")))
+		output := p.GetString("operator_edited_output")
+		if output == "" {
+			output = p.GetString("ai_output_markdown")
+		}
+		priorText.WriteString(output)
+		priorText.WriteString("\n\n")
+	}
+
+	prompt, input := buildPrompt(stage, string(intakeJSONBytes), priorText.String(), project.GetString("operator_notes"), project.GetString("operator_strategy_notes"), project.GetString("operator_constraints"))
+
+	cfg := loadConfig()
+
+	body, _ := json.Marshal(map[string]any{
+		"model":       cfg.AiModel,
+		"temperature": cfg.AiTemperature,
+		"messages": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": input},
+		},
+	})
+
+	resp, err := http.Post(
+		cfg.AiEndpoint,
+		"application/json",
+		strings.NewReader(string(body)),
+	)
+	if err != nil {
+		return "", fmt.Errorf("AI request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("failed to read AI response: %w", err)
+	}
+
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return "", fmt.Errorf("failed to parse AI response: %w", err)
+	}
+
+	if result.Error != nil {
+		return "", fmt.Errorf("AI error: %s", result.Error.Message)
+	}
+
+	if len(result.Choices) == 0 {
+		return "", fmt.Errorf("AI returned no choices")
+	}
+
+	lastPrompt = prompt
+	lastInput = input
+
+	return result.Choices[0].Message.Content, nil
+}
+
+var (
+	lastPrompt string
+	lastInput  string
+)
+
+
+===== /d/Dev/revenue_forge/cmd/revenueforge/handlers_auth.go =====
+package main
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/pocketbase/pocketbase/core"
+)
+
+const authCookieName = "pb_auth"
+
+func setAuthCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     authCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		MaxAge:   86400 * 30,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearAuthCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     authCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func requireAuth(e *core.RequestEvent) error {
+	cookie, err := e.Request.Cookie(authCookieName)
+	if err != nil || cookie.Value == "" {
+		return e.Redirect(http.StatusSeeOther, "/login")
+	}
+
+	record, err := e.App.FindAuthRecordByToken(cookie.Value, core.TokenTypeAuth)
+	if err != nil {
+		clearAuthCookie(e.Response)
+		return e.Redirect(http.StatusSeeOther, "/login")
+	}
+
+	e.Auth = record
+	return e.Next()
+}
+
+func handleLoginPage(e *core.RequestEvent) error {
+	errorMsg := ""
+	switch e.Request.URL.Query().Get("error") {
+	case "parse":
+		errorMsg = "Invalid form submission."
+	case "empty":
+		errorMsg = "Email and password are required."
+	case "invalid":
+		errorMsg = "Invalid email or password."
+	case "system":
+		errorMsg = "System error. Please try again."
+	case "email_exists":
+		errorMsg = "An account with this email already exists."
+	case "password_mismatch":
+		errorMsg = "Passwords do not match."
+	case "password_too_short":
+		errorMsg = "Password must be at least 8 characters."
+	}
+	return renderTemplateData(e, map[string]any{
+		"Error": errorMsg,
+	}, "layout.html", "login.html")
+}
+
+func handleLoginPost(e *core.RequestEvent) error {
+	if err := e.Request.ParseForm(); err != nil {
+		return e.Redirect(http.StatusSeeOther, "/login?error=parse")
+	}
+	email := strings.TrimSpace(e.Request.FormValue("email"))
+	password := e.Request.FormValue("password")
+
+	if email == "" || password == "" {
+		return e.Redirect(http.StatusSeeOther, "/login?error=empty")
+	}
+
+	record, err := e.App.FindAuthRecordByEmail("users", email)
+	if err != nil {
+		record, err = e.App.FindAuthRecordByEmail("_superusers", email)
+		if err != nil {
+			return e.Redirect(http.StatusSeeOther, "/login?error=invalid")
+		}
+	}
+
+	if !record.ValidatePassword(password) {
+		return e.Redirect(http.StatusSeeOther, "/login?error=invalid")
+	}
+
+	token, err := record.NewAuthToken()
+	if err != nil {
+		return e.Redirect(http.StatusSeeOther, "/login?error=system")
+	}
+
+	setAuthCookie(e.Response, token)
+
+	return e.Redirect(http.StatusSeeOther, "/admin/projects")
+}
+
+func handleRegisterPage(e *core.RequestEvent) error {
+	errorMsg := e.Request.URL.Query().Get("error")
+	return renderTemplateData(e, map[string]any{
+		"Error": errorMsg,
+	}, "layout.html", "register.html")
+}
+
+func handleRegisterPost(e *core.RequestEvent) error {
+	if err := e.Request.ParseForm(); err != nil {
+		return e.Redirect(http.StatusSeeOther, "/register?error=parse")
+	}
+
+	email := strings.TrimSpace(e.Request.FormValue("email"))
+	password := e.Request.FormValue("password")
+	confirmPassword := e.Request.FormValue("password_confirm")
+	name := strings.TrimSpace(e.Request.FormValue("name"))
+
+	if email == "" || password == "" {
+		return e.Redirect(http.StatusSeeOther, "/register?error=empty")
+	}
+	if password != confirmPassword {
+		return e.Redirect(http.StatusSeeOther, "/register?error=password_mismatch")
+	}
+	if len(password) < 8 {
+		return e.Redirect(http.StatusSeeOther, "/register?error=password_too_short")
+	}
+
+	existing, _ := e.App.FindAuthRecordByEmail("users", email)
+	if existing != nil {
+		return e.Redirect(http.StatusSeeOther, "/register?error=email_exists")
+	}
+
+	collection, err := e.App.FindCollectionByNameOrId("users")
+	if err != nil {
+		return e.Redirect(http.StatusSeeOther, "/register?error=system")
+	}
+
+	record := core.NewRecord(collection)
+	record.SetEmail(email)
+	record.SetPassword(password)
+	if name != "" {
+		record.Set("name", name)
+	}
+	record.SetVerified(false)
+
+	if err := e.App.Save(record); err != nil {
+		return e.Redirect(http.StatusSeeOther, "/register?error=system")
+	}
+
+	token, err := record.NewAuthToken()
+	if err != nil {
+		return e.Redirect(http.StatusSeeOther, "/login?error=system")
+	}
+	setAuthCookie(e.Response, token)
+
+	return e.Redirect(http.StatusSeeOther, "/admin/projects")
+}
+
+func handleLogout(e *core.RequestEvent) error {
+	clearAuthCookie(e.Response)
+	return e.Redirect(http.StatusSeeOther, "/")
+}
+
+func handleOAuthInit(e *core.RequestEvent) error {
+	provider := e.Request.PathValue("provider")
+	if provider == "" {
+		return e.Redirect(http.StatusSeeOther, "/login?error=system")
+	}
+
+	redirectURL := "http://" + e.Request.Host + "/admin/projects"
+	oauthURL := "/api/collections/users/auth-with-oauth2/" + provider +
+		"?redirectUrl=" + url.QueryEscape(redirectURL)
+
+	return e.Redirect(http.StatusSeeOther, oauthURL)
+}
+
+
+===== /d/Dev/revenue_forge/cmd/revenueforge/handlers_public.go =====
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/pocketbase/pocketbase/core"
+)
+
+func handleLanding(e *core.RequestEvent) error {
+	return renderTemplate(e, "layout.html", "index.html")
+}
+
+func handleIntake(e *core.RequestEvent) error {
+	return renderTemplate(e, "layout.html", "intake.html")
+}
+
+func handleIntakeSubmit(e *core.RequestEvent) error {
+	if err := e.Request.ParseForm(); err != nil {
+		return e.BadRequestError("invalid form", err)
+	}
+
+	collection, err := e.App.FindCollectionByNameOrId("projects")
+	if err != nil {
+		return e.InternalServerError("projects collection not found", err)
+	}
+
+	record := core.NewRecord(collection)
+	record.Set("prospect_name", e.Request.FormValue("prospect_name"))
+	record.Set("prospect_email", e.Request.FormValue("prospect_email"))
+	record.Set("project_title", truncateText(e.Request.FormValue("project_title"), 300))
+	record.Set("asset_description", e.Request.FormValue("asset_description"))
+	record.Set("asset_origin", e.Request.FormValue("asset_origin"))
+	record.Set("who_might_care", e.Request.FormValue("who_might_care"))
+	record.Set("existing_proof", e.Request.FormValue("existing_proof"))
+	record.Set("current_audience", e.Request.FormValue("current_audience"))
+	record.Set("current_blockers", e.Request.FormValue("current_blockers"))
+	record.Set("previous_attempts", e.Request.FormValue("previous_attempts"))
+	record.Set("time_available", e.Request.FormValue("time_available"))
+	record.Set("preferred_revenue_model", e.Request.FormValue("preferred_revenue_model"))
+	record.Set("urgency", e.Request.FormValue("urgency"))
+	record.Set("status", "new")
+
+	assetTypes := e.Request.Form["asset_type"]
+	if len(assetTypes) > 0 {
+		record.Set("asset_type", assetTypes)
+	}
+
+	revenueModels := e.Request.Form["preferred_revenue_model"]
+	if len(revenueModels) > 0 {
+		record.Set("preferred_revenue_model", revenueModels)
+	}
+
+	rawIntake := map[string]any{}
+	for k, v := range e.Request.Form {
+		if len(v) == 1 {
+			rawIntake[k] = v[0]
+		} else {
+			rawIntake[k] = v
+		}
+	}
+	rawJSON, _ := json.Marshal(rawIntake)
+	record.Set("raw_intake_json", string(rawJSON))
+
+	if err := e.App.Save(record); err != nil {
+		return e.InternalServerError("failed to save intake", err)
+	}
+
+	email := e.Request.FormValue("prospect_email")
+	return e.Redirect(http.StatusSeeOther, "/dashboard?email="+email)
+}
+
+func handleThanks(e *core.RequestEvent) error {
+	return renderTemplate(e, "layout.html", "thanks.html")
+}
+
+func handleHelp(e *core.RequestEvent) error {
+	return renderTemplate(e, "layout.html", "help.html")
+}
+
+func handleDashboard(e *core.RequestEvent) error {
+	email := e.Request.URL.Query().Get("email")
+
+	type projectInfo struct {
+		Id            string
+		Title         string
+		Description   string
+		Status        string
+		Urgency       string
+		AssetType     string
+		TimeAvailable string
+		Created       string
+		StageCount    int
+	}
+
+	var projects []projectInfo
+
+	if email != "" {
+		records, err := e.App.FindRecordsByFilter(
+			"projects",
+			"prospect_email = {:email}",
+			"-created",
+			100, 0,
+			map[string]any{"email": email},
+		)
+		if err == nil {
+			for _, r := range records {
+				stageOutputs, _ := e.App.FindRecordsByFilter(
+					"stage_outputs",
+					"project_id = {:pid}",
+					"stage_order",
+					100, 0,
+					map[string]any{"pid": r.Id},
+				)
+
+				created := r.GetString("created")
+				if len(created) > 10 {
+					created = created[:10]
+				}
+
+				projects = append(projects, projectInfo{
+					Id:            r.Id,
+					Title:         r.GetString("project_title"),
+					Description:   r.GetString("asset_description"),
+					Status:        r.GetString("status"),
+					Urgency:       r.GetString("urgency"),
+					AssetType:     r.GetString("asset_type"),
+					TimeAvailable: r.GetString("time_available"),
+					Created:       created,
+					StageCount:    len(stageOutputs),
+				})
+			}
+		}
+	}
+
+	return renderTemplateData(e, map[string]any{
+		"Email":    email,
+		"Projects": projects,
+	}, "layout.html", "dashboard.html")
+}
+
+func handleDashboardReport(e *core.RequestEvent) error {
+	id := e.Request.PathValue("id")
+	email := e.Request.URL.Query().Get("email")
+
+	record, err := e.App.FindRecordById("projects", id)
+	if err != nil {
+		return e.NotFoundError("project not found", err)
+	}
+
+	if record.GetString("prospect_email") != email {
+		return e.ForbiddenError("access denied", nil)
+	}
+
+	stageOutputs, _ := e.App.FindRecordsByFilter("stage_outputs", "project_id = {:pid}", "stage_order", 100, 0, map[string]any{"pid": id})
+	stages := map[string]string{}
+	for _, s := range stageOutputs {
+		output := s.GetString("operator_edited_output")
+		if output == "" {
+			output = s.GetString("ai_output_markdown")
+		}
+		stages[s.GetString("stage_name")] = output
+	}
+
+	report := record.GetString("final_report_markdown")
+	if report == "" {
+		report = generateReport(record, stages)
+	}
+
+	return renderTemplateData(e, map[string]any{
+		"Project": record,
+		"Report":  report,
+		"Email":   email,
+	}, "layout.html", "dashboard_report.html")
+}
+
+func truncateText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max]
+}
+
+
+===== /d/Dev/revenue_forge/cmd/revenueforge/main.go =====
+package main
+
+import (
+	"log"
+	"os"
+	"strings"
+
+	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/plugins/migratecmd"
+
+	"revenueforge/internal/collections"
+	"revenueforge/internal/seed"
+)
+
+func main() {
+	app := pocketbase.New()
+
+	isGoRun := strings.HasPrefix(os.Args[0], os.TempDir())
+	migratecmd.MustRegister(app, app.RootCmd, migratecmd.Config{
+		Automigrate: isGoRun,
+	})
+
+	seed.RegisterCommand(app)
+
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		if err := collections.Setup(e.App); err != nil {
+			log.Printf("collections setup warning: %v", err)
+		}
+
+		setupRoutes(e)
+
+		return e.Next()
+	})
+
+	if err := app.Start(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+
+===== /d/Dev/revenue_forge/cmd/revenueforge/prompts.go =====
+package main
+
+const systemPrompt = `You are Revenue Forge, a practical commercial strategy assistant.
+
+Your job is to help turn dormant assets, skills, archives, ideas, tools, methods, documents, or half-built projects into realistic revenue experiments.
+
+Be concrete, skeptical, and useful.
+
+Do not give generic startup advice.
+
+Do not pretend weak assets are strong.
+
+Do not recommend SaaS or complex automation unless there is a clear reason.
+
+Prefer offers that can be tested quickly.
+
+Always separate:
+
+1. What the person actually has
+2. Who might pay
+3. Why they would pay
+4. How the offer could be delivered
+5. What proof is missing
+6. What the first revenue experiment should be
+
+The operator may provide notes and judgment. Treat those notes as high-priority context.`
+
+func buildPrompt(stage, intakeJSON, priorOutputs, operatorNotes, operatorStrategy, operatorConstraints string) (string, string) {
+	input := "## Prospect Intake Data\n\n```json\n" + intakeJSON + "\n```\n\n"
+
+	if operatorNotes != "" {
+		input += "## Operator Notes\n\n" + operatorNotes + "\n\n"
+	}
+	if operatorStrategy != "" {
+		input += "## Operator Strategic Insight\n\n" + operatorStrategy + "\n\n"
+	}
+	if operatorConstraints != "" {
+		input += "## Operator Constraints / Instructions\n\n" + operatorConstraints + "\n\n"
+	}
+	if priorOutputs != "" {
+		input += "## Previous Stage Outputs\n\n" + priorOutputs + "\n"
+	}
+
+	prompt := stageInstructions[stage]
+	input += "\n---\n\n## Stage Instructions\n\n" + prompt
+
+	return prompt, input
+}
+
+var stageInstructions = map[string]string{
+	"asset_extraction": `Analyze the intake and operator notes. Extract the real commercial asset or assets.
+
+Return:
+
+# Asset Extraction
+
+## Plain-English Summary
+
+## Assets Identified
+
+For each asset:
+
+- Name
+- Description
+- Format
+- Current state
+- Commercial usefulness
+- Evidence of value
+- Missing pieces
+
+## Hidden Assets
+
+Identify any useful assets the prospect may not have recognized.
+
+## Weak or Unproven Claims
+
+List anything that sounds promising but lacks proof.
+
+## Operator Attention Points
+
+List what the operator should look at carefully before moving forward.`,
+
+	"commercial_interpretation": `Interpret the asset commercially.
+
+Return:
+
+# Commercial Interpretation
+
+## What This Might Really Be
+
+## Commercial Strengths
+
+## Commercial Weaknesses
+
+## Fastest Path to Money
+
+## Long-Term Potential
+
+## Best-Fit Business Models
+
+Rank:
+
+- Productized service
+- Consulting
+- Digital product
+- Course/workshop
+- Subscription
+- SaaS/tool
+- Licensing
+
+For each, include:
+
+- fit score from 1-10
+- why
+- delivery burden
+- proof required`,
+
+	"buyer_mapping": `Identify who might buy.
+
+Return:
+
+# Buyer Map
+
+## Primary Buyer
+
+- Description
+- Pain
+- Trigger event
+- Why they would care now
+- Where to find them
+- What they already spend money on
+- Likely objections
+
+## Secondary Buyers
+
+List 2-4.
+
+## Bad-Fit Buyers
+
+List who should not be targeted first.
+
+## Best First Niche
+
+Recommend the narrowest useful first buyer segment.`,
+
+	"revenue_paths": `Generate possible paths to revenue.
+
+Return:
+
+# Revenue Paths
+
+Create 3 revenue paths:
+
+1. Fast cash path
+2. Repeatable productized path
+3. Long-term scalable path
+
+For each:
+
+- Offer name
+- Buyer
+- Promise
+- Price range
+- Delivery method
+- Time to first sale
+- Difficulty
+- Risks
+- Why it might work
+- Why it might fail
+
+Then recommend the best first path.`,
+
+	"recommended_offer": `Choose one offer to test first.
+
+Return:
+
+# Recommended First Offer
+
+## Offer Name
+
+## Buyer
+
+## Promise
+
+## Problem It Solves
+
+## Why This Buyer Would Pay
+
+## What Is Included
+
+## What Is Not Included
+
+## Suggested Beta Price
+
+## Suggested Full Price
+
+## Delivery Process
+
+## Required Inputs From Customer
+
+## Success Criteria
+
+## Proof Needed
+
+## Why This Is The Best First Test`,
+
+	"sales_angle": `Turn the recommended offer into simple sales language.
+
+Return:
+
+# Sales Angle
+
+## One-Sentence Pitch
+
+## Landing Page Hero
+
+## Subhead
+
+## Three Main Bullets
+
+## Call To Action
+
+## Who This Is For
+
+## Who This Is Not For
+
+## Objections And Replies
+
+## Story-Selling Angles
+
+Provide 5 short story-selling post ideas.
+
+Each should include:
+
+- hook
+- story premise
+- lesson
+- soft CTA`,
+
+	"pricing_risk": `Stress-test the offer.
+
+Return:
+
+# Pricing And Risk
+
+## Pricing Recommendation
+
+Include:
+
+- beta price
+- standard price
+- premium version
+- upsell option
+
+## Delivery Burden
+
+## Margin / Effort Assessment
+
+## Risks
+
+## Reasons People Might Not Buy
+
+## What Must Be True For This To Work
+
+## Simplifications
+
+Suggest ways to make the offer easier to deliver.
+
+## Kill Criteria
+
+List signs that this offer should be abandoned or changed.`,
+
+	"content_outreach": `Create the first 30-day test plan.
+
+Return:
+
+# 30-Day Content And Outreach Plan
+
+## Goal
+
+## Weekly Plan
+
+Week 1:
+Week 2:
+Week 3:
+Week 4:
+
+## 10 Content Ideas
+
+Each:
+
+- title/hook
+- point of view
+- CTA
+
+## 5 Direct Outreach Messages
+
+Write short messages for likely buyers.
+
+## Newsletter Lead Magnet Idea
+
+## Minimum Viable Funnel
+
+Describe the simplest funnel possible.
+
+## Metrics To Track`,
+
+	"final_synthesis": `Create the final customer-facing report.
+
+The final report should be polished but practical.
+
+Use this report structure:
+
+# Asset-to-Offer Map
+
+## 1. Asset Summary
+
+## 2. Commercial Interpretation
+
+## 3. Buyer Map
+
+## 4. Revenue Path Options
+
+## 5. Recommended First Offer
+
+## 6. Sales Angle
+
+## 7. 30-Day Experiment
+
+## 8. Risks And Assumptions
+
+## 9. Next 7 Actions
+
+Style:
+
+- clear
+- direct
+- specific
+- no hype
+- no vague motivational language
+- use tables where helpful
+- write as if advising a serious person who wants action`,
+}
+
+
+===== /d/Dev/revenue_forge/cmd/revenueforge/routes.go =====
+package main
+
+import (
+	"github.com/pocketbase/pocketbase/core"
+)
+
+func setupRoutes(se *core.ServeEvent) {
+	r := se.Router
+
+	// Public pages
+	r.GET("/", handleLanding)
+	r.GET("/intake", handleIntake)
+	r.POST("/intake", handleIntakeSubmit)
+	r.GET("/thanks", handleThanks)
+	r.GET("/help", handleHelp)
+
+	// Auth pages
+	r.GET("/login", handleLoginPage)
+	r.POST("/login", handleLoginPost)
+	r.GET("/logout", handleLogout)
+	r.GET("/register", handleRegisterPage)
+	r.POST("/register", handleRegisterPost)
+
+	// OAuth
+	r.GET("/auth/oauth2/{provider}", handleOAuthInit)
+
+	// Admin area (protected)
+	r.GET("/admin/projects", handleAdminProjects).BindFunc(requireAuth)
+	r.GET("/admin/projects/{id}", handleAdminProjectDetail).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/notes", handleSaveNotes).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/run-stage/{stage}", handleRunStage).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/run-all", handleRunAll).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/stage/{stage}/edit", handleEditStageOutput).BindFunc(requireAuth)
+	r.GET("/admin/projects/{id}/report", handleReport).BindFunc(requireAuth)
+	r.POST("/admin/projects/{id}/report", handleSaveReport).BindFunc(requireAuth)
+	r.GET("/admin/projects/{id}/report/download", handleDownloadReport).BindFunc(requireAuth)
+
+	// Dashboard (public - requires only email lookup)
+	r.GET("/dashboard", handleDashboard)
+	r.GET("/dashboard/report/{id}", handleDashboardReport)
+}
+
+
+===== /d/Dev/revenue_forge/cmd/revenueforge/templates.go =====
+package main
+
+import (
+	"net/http"
+
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/template"
+)
+
+var templateRegistry = template.NewRegistry()
+
+func renderTemplate(e *core.RequestEvent, files ...string) error {
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = "templates/" + f
+	}
+
+	html, err := templateRegistry.LoadFiles(paths...).Render(nil)
+	if err != nil {
+		return e.NotFoundError("template error", err)
+	}
+	return e.HTML(http.StatusOK, html)
+}
+
+func renderTemplateData(e *core.RequestEvent, data map[string]any, files ...string) error {
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = "templates/" + f
+	}
+
+	html, err := templateRegistry.LoadFiles(paths...).Render(data)
+	if err != nil {
+		return e.NotFoundError("template error", err)
+	}
+	return e.HTML(http.StatusOK, html)
+}
+
+
+===== /d/Dev/revenue_forge/internal/collections/collections.go =====
+package collections
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
+)
+
+func Setup(app core.App) error {
+	if err := createUsersCollection(app); err != nil {
+		return fmt.Errorf("failed to setup users collection: %w", err)
+	}
+	if err := createProjectsCollection(app); err != nil {
+		return err
+	}
+	if err := createStageOutputsCollection(app); err != nil {
+		return err
+	}
+	return nil
+}
+
+func createUsersCollection(app core.App) error {
+	existing, err := app.FindCollectionByNameOrId("users")
+	if err != nil && !strings.Contains(err.Error(), "Collection not found") {
+		return err
+	}
+	if existing != nil {
+		return nil
+	}
+
+	// Create new auth collection
+	collection := core.NewAuthCollection("users")
+
+	// Add name field (in addition to the default auth fields)
+	collection.Fields.Add(&core.TextField{
+		Name:     "name",
+		Max:      200,
+		Presentable: true,
+	})
+
+	// Enable password auth with email as identity
+	collection.PasswordAuth.Enabled = true
+	collection.PasswordAuth.IdentityFields = []string{"email"}
+
+	// Enable OAuth2 (will be configured in admin UI)
+	collection.OAuth2.Enabled = true
+	// Default mapping (override in admin UI if needed)
+	collection.OAuth2.MappedFields = core.OAuth2KnownFields{
+		Id:       "oauth2_id",
+		Name:     "name",
+		Username: "username",
+		AvatarURL: "avatar_url",
+	}
+
+	// Enable auth alerts on new device login
+	collection.AuthAlert.Enabled = true
+
+	// Enable public access to registration
+	collection.CreateRule = types.Pointer("@request.method = \"POST\" && @request.auth.id = \"\"")
+
+	// Enable public view of user profiles (maybe)
+	collection.ViewRule = types.Pointer("id = @request.auth.id || @request.method = \"GET\"")
+
+	// Save the collection
+	if err := app.Save(collection); err != nil {
+		return fmt.Errorf("failed to create users collection: %w", err)
+	}
+
+	return nil
+}
+
+func createProjectsCollection(app core.App) error {
+	existing, _ := app.FindCollectionByNameOrId("projects")
+	if existing != nil {
+		changed := false
+		for _, f := range existing.Fields {
+			if tf, ok := f.(*core.TextField); ok {
+				target := textFieldMax(tf.Name)
+				if target > 0 && tf.Max != target {
+					tf.Max = target
+					changed = true
+				}
+			}
+			if sf, ok := f.(*core.SelectField); ok {
+				_ = sf // leave MaxSelect as-is, PocketBase won't allow raising it
+			}
+		}
+		if changed {
+			return app.Save(existing)
+		}
+		return nil
+	}
+
+	c := core.NewBaseCollection("projects")
+
+	c.ViewRule = types.Pointer("")
+	c.CreateRule = types.Pointer("")
+	c.UpdateRule = types.Pointer("")
+	c.DeleteRule = types.Pointer("")
+
+	c.Fields.Add(&core.TextField{Name: "prospect_name", Required: true, Max: 200})
+	c.Fields.Add(&core.EmailField{Name: "prospect_email", Required: true})
+	c.Fields.Add(&core.TextField{Name: "project_title", Required: true, Max: 300})
+	c.Fields.Add(&core.TextField{Name: "asset_description", Max: 32000})
+	c.Fields.Add(&core.SelectField{Name: "asset_type", Values: []string{"course", "scripts", "code", "method", "notes", "newsletter", "deck", "spreadsheet", "SOPs", "research", "idea", "half_built_app", "expertise", "other"}, MaxSelect: 14})
+	c.Fields.Add(&core.TextField{Name: "asset_origin", Max: 32000})
+	c.Fields.Add(&core.TextField{Name: "who_might_care", Max: 32000})
+	c.Fields.Add(&core.TextField{Name: "current_audience", Max: 32000})
+	c.Fields.Add(&core.TextField{Name: "existing_proof", Max: 32000})
+	c.Fields.Add(&core.TextField{Name: "current_blockers", Max: 32000})
+	c.Fields.Add(&core.TextField{Name: "previous_attempts", Max: 32000})
+	c.Fields.Add(&core.SelectField{Name: "time_available", Values: []string{"1-2", "3-5", "5-10", "10+"}})
+	c.Fields.Add(&core.SelectField{Name: "preferred_revenue_model", Values: []string{"consulting", "productized_service", "digital_product", "course", "subscription", "saas", "licensing", "not_sure"}, MaxSelect: 8})
+	c.Fields.Add(&core.SelectField{Name: "urgency", Values: []string{"curious", "test_soon", "need_quickly", "act_immediately"}})
+	c.Fields.Add(&core.FileField{Name: "uploaded_files", MaxSelect: 5})
+	c.Fields.Add(&core.JSONField{Name: "raw_intake_json"})
+	c.Fields.Add(&core.TextField{Name: "operator_notes", Max: 50000})
+	c.Fields.Add(&core.TextField{Name: "operator_strategy_notes", Max: 50000})
+	c.Fields.Add(&core.TextField{Name: "operator_constraints", Max: 50000})
+	c.Fields.Add(&core.SelectField{Name: "status", Values: []string{"new", "reviewing", "in_progress", "complete"}})
+	c.Fields.Add(&core.TextField{Name: "final_report_markdown", Max: 200000})
+	c.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+	c.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
+
+	return app.Save(c)
+}
+
+func createStageOutputsCollection(app core.App) error {
+	existing, _ := app.FindCollectionByNameOrId("stage_outputs")
+	if existing != nil {
+		changed := false
+		for _, f := range existing.Fields {
+			if tf, ok := f.(*core.TextField); ok {
+				target := stageOutputFieldMax(tf.Name)
+				if target > 0 && tf.Max != target {
+					tf.Max = target
+					changed = true
+				}
+			}
+		}
+		if changed {
+			return app.Save(existing)
+		}
+		return nil
+	}
+
+	c := core.NewBaseCollection("stage_outputs")
+
+	c.ViewRule = types.Pointer("")
+	c.CreateRule = types.Pointer("")
+	c.UpdateRule = types.Pointer("")
+	c.DeleteRule = types.Pointer("")
+
+	projectsCol, err := app.FindCollectionByNameOrId("projects")
+	if err != nil {
+		return err
+	}
+
+	c.Fields.Add(&core.RelationField{Name: "project_id", Required: true, MaxSelect: 1, CascadeDelete: true, CollectionId: projectsCol.Id})
+	c.Fields.Add(&core.TextField{Name: "stage_name", Required: true, Max: 100})
+	c.Fields.Add(&core.NumberField{Name: "stage_order", Required: true})
+	c.Fields.Add(&core.TextField{Name: "prompt_used", Max: 200000})
+	c.Fields.Add(&core.TextField{Name: "input_used", Max: 200000})
+	c.Fields.Add(&core.TextField{Name: "ai_output_markdown", Max: 200000})
+	c.Fields.Add(&core.TextField{Name: "operator_notes", Max: 50000})
+	c.Fields.Add(&core.TextField{Name: "operator_edited_output", Max: 200000})
+	c.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+	c.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
+
+	return app.Save(c)
+}
+
+func textFieldMax(name string) int {
+	switch name {
+	case "prospect_name":
+		return 200
+	case "project_title":
+		return 300
+	case "asset_description":
+		return 32000
+	case "asset_origin":
+		return 32000
+	case "who_might_care":
+		return 32000
+	case "current_audience":
+		return 32000
+	case "existing_proof":
+		return 32000
+	case "current_blockers":
+		return 32000
+	case "previous_attempts":
+		return 32000
+	case "operator_notes", "operator_strategy_notes", "operator_constraints":
+		return 50000
+	case "final_report_markdown":
+		return 200000
+	default:
+		return 0
+	}
+}
+
+func stageOutputFieldMax(name string) int {
+	switch name {
+	case "stage_name":
+		return 100
+	case "operator_notes":
+		return 50000
+	case "prompt_used", "input_used", "ai_output_markdown", "operator_edited_output":
+		return 200000
+	default:
+		return 0
+	}
+}
+
+
+===== /d/Dev/revenue_forge/internal/seed/seed.go =====
+package seed
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/spf13/cobra"
+)
+
+func RegisterCommand(app *pocketbase.PocketBase) {
+	app.RootCmd.AddCommand(&cobra.Command{
+		Use:   "seed",
+		Short: "Create sample projects for testing",
+		Run: func(cmd *cobra.Command, args []string) {
+			if err := createSeedProjects(app); err != nil {
+				log.Fatalf("seed error: %v", err)
+			}
+		},
+	})
+}
+
+func createSeedProjects(app core.App) error {
+	projects := []map[string]any{
+		{
+			"prospect_name":           "Alex Rivera",
+			"prospect_email":          "alex@example.com",
+			"project_title":           "Crucible - 12-Week Startup Accelerator Notes",
+			"asset_description":       "Detailed notes from running a 12-week startup accelerator program. Includes frameworks for customer discovery, MVP validation, pitch preparation, and investor outreach. 3 cohorts worth of content, templates, and lesson plans.",
+			"asset_type":              "notes",
+			"asset_origin":            "Created while running a local startup accelerator for first-time founders.",
+			"who_might_care":          "Other accelerator operators, incubator managers, startup coaches, business school programs",
+			"current_audience":        "200 alumni from past cohorts, email list of 500 local founders",
+			"existing_proof":          "3 cohorts completed, 15 startups launched, 4 raised funding, positive alumni testimonials",
+			"current_blockers":        "Not packaged as a product. Notes are in personal documents. Never thought of selling them.",
+			"previous_attempts":       "Shared notes freely with a few accelerator operators. No attempts to sell.",
+			"time_available":          "3-5",
+			"preferred_revenue_model": "digital_product",
+			"urgency":                 "curious",
+			"status":                  "new",
+		},
+		{
+			"prospect_name":           "Maya Chen",
+			"prospect_email":          "maya@example.com",
+			"project_title":           "Write-Right - Grammar and Style Guide for Tech Writers",
+			"asset_description":       "A comprehensive 200-page grammar and style guide specifically for technical writers. Covers API docs, README files, error messages, and user-facing documentation. Includes a checklist system and before/after examples.",
+			"asset_type":              "notes",
+			"asset_origin":            "Built over 8 years of technical writing experience at two SaaS companies.",
+			"who_might_care":          "Technical writers, developer relations teams, SaaS startups, documentation leads",
+			"current_audience":        "1,200 Twitter followers in tech writing space, 300 subscribers to personal blog",
+			"existing_proof":          "Used internally at two companies. Reduced documentation review cycles by 40%. Colleagues have asked for copies.",
+			"current_blockers":        "Unsure how to price it. Worried about competition from free resources.",
+			"previous_attempts":       "Shared with 5 friends who are technical writers. All loved it. No sales attempts.",
+			"time_available":          "5-10",
+			"preferred_revenue_model": "digital_product",
+			"urgency":                 "test_soon",
+			"status":                  "new",
+		},
+		{
+			"prospect_name":           "Jordan Blake",
+			"prospect_email":          "jordan@example.com",
+			"project_title":           "AI Email Responder - GPT-Powered Customer Support Template System",
+			"asset_description":       "A collection of 50+ GPT prompt templates for customer support scenarios. Each template includes the prompt, expected output format, and customization instructions. Covers onboarding, billing, technical support, and churn prevention.",
+			"asset_type":              "code",
+			"asset_origin":            "Built to automate responses at a SaaS startup. Saved 15 hours per week of support time.",
+			"who_might_care":          "SaaS support teams, startup founders, customer success managers",
+			"current_audience":        "Small following on LinkedIn (400 connections)",
+			"existing_proof":          "Used at previous startup. Reduced response time from 4 hours to 12 minutes.",
+			"current_blockers":        "Not packaged. Templates are in Notion. Not sure if people would pay for prompts.",
+			"previous_attempts":       "Posted about it on LinkedIn once. Got 50 likes but no sales.",
+			"time_available":          "1-2",
+			"preferred_revenue_model": "digital_product",
+			"urgency":                 "curious",
+			"status":                  "new",
+		},
+		{
+			"prospect_name":           "Sam Torres",
+			"prospect_email":          "sam@example.com",
+			"project_title":           "Book Builder - Non-Fiction Book Outline Templates",
+			"asset_description":       "20 detailed book outline templates for non-fiction authors. Each template is a complete chapter-by-chapter structure for a specific genre (business, self-help, memoir, etc.). Includes notes on pacing, research strategy, and publisher pitch framing.",
+			"asset_type":              "method",
+			"asset_origin":            "Developed while ghostwriting and editing 12 published non-fiction books.",
+			"who_might_care":          "First-time non-fiction authors, ghostwriters, writing coaches, publishing consultants",
+			"current_audience":        "800 email subscribers from a writing newsletter",
+			"existing_proof":          "All 12 ghostwritten books hit Amazon top 10 in their categories. Authors credit the outline system.",
+			"current_blockers":        "Just sitting in Google Docs. Never considered packaging them.",
+			"previous_attempts":       "Gave 3 outlines to writing coach friends. They said it was gold. No sales.",
+			"time_available":          "3-5",
+			"preferred_revenue_model": "course",
+			"urgency":                 "test_soon",
+			"status":                  "new",
+		},
+		{
+			"prospect_name":           "Elena Vasquez",
+			"prospect_email":          "elena@example.com",
+			"project_title":           "Melodia Speakers - Home Audio Calibration Guide",
+			"asset_description":       "A step-by-step guide for calibrating home audio systems. Includes room measurement techniques, speaker placement optimization, EQ settings for common room types, and a troubleshooting decision tree. Written for non-audiophiles.",
+			"asset_type":              "method",
+			"asset_origin":            "Created from 10 years of home audio hobby and helping friends set up their systems.",
+			"who_might_care":          "Home audio enthusiasts, AV installers, hi-fi shop owners, home theater designers",
+			"current_audience":        "200 members in a local audio club, some Reddit presence",
+			"existing_proof":          "Helped 30+ friends optimize their systems. Club members rave about results.",
+			"current_blockers":        "Too niche. Not sure anyone would pay. Free YouTube videos exist.",
+			"previous_attempts":       "Posted calibration tips on Reddit. Got upvotes but no monetization.",
+			"time_available":          "1-2",
+			"preferred_revenue_model": "not_sure",
+			"urgency":                 "curious",
+			"status":                  "new",
+		},
+		{
+			"prospect_name":           "David Park",
+			"prospect_email":          "david@example.com",
+			"project_title":           "Botanical Table Cordials - Home Cocktail Mixology Recipes",
+			"asset_description":       "A collection of 40 botanical cocktail syrup recipes with production notes, scaling instructions, and shelf-life data. Includes seasonal variations and pairing guides. Originally developed for a weekend farmers market stand.",
+			"asset_type":              "method",
+			"asset_origin":            "Created for a small farmers market side business that did $3,000 in 6 months before being abandoned due to time constraints.",
+			"who_might_care":          "Home bartenders, cocktail bars, small-batch food producers, farmers market vendors, food bloggers",
+			"current_audience":        "500 Instagram followers from the market days, 50 wholesale buyers from that period",
+			"existing_proof":          "$3,000 in sales at farmers market. 3 local bars still ask for the syrups. Instagram posts get saved frequently.",
+			"current_blockers":        "Abandoned the market stand. Recipes are in a notebook. No online presence.",
+			"previous_attempts":       "Thought about doing an online course once. Never started.",
+			"time_available":          "5-10",
+			"preferred_revenue_model": "productized_service",
+			"urgency":                 "test_soon",
+			"status":                  "new",
+		},
+	}
+
+	collection, err := app.FindCollectionByNameOrId("projects")
+	if err != nil {
+		return fmt.Errorf("projects collection not found: %w", err)
+	}
+
+	created := 0
+	for _, p := range projects {
+		record := core.NewRecord(collection)
+		for k, v := range p {
+			record.Set(k, v)
+		}
+		if err := app.Save(record); err != nil {
+			log.Printf("failed to create seed project %s: %v", p["project_title"], err)
+			continue
+		}
+		created++
+	}
+
+	log.Printf("seed: created %d sample projects", created)
+	return nil
+}
+
+
+===== /d/Dev/revenue_forge/pb_public/css/style.css =====
+.prose pre {
+    background: oklch(var(--b2));
+    padding: 1rem;
+    border-radius: 0.5rem;
+    overflow-x: auto;
+}
+
+.table td, .table th {
+    white-space: nowrap;
+}
+
+
+===== /d/Dev/revenue_forge/templates/admin/project.html =====
+{{define "title"}}Revenue Forge — {{.Project.GetString "project_title"}}{{end}}
+{{define "body"}}
+<div class="mb-6">
+    <a href="/admin/projects" class="btn btn-ghost btn-sm">&larr; Back to Projects</a>
+    <h1 class="text-3xl font-bold mt-2">{{.Project.GetString "project_title"}}</h1>
+    <div class="flex gap-2 mt-2">
+        <span class="badge badge-sm
+            {{if eq (.Project.GetString "status") "new"}}badge-info
+            {{else if eq (.Project.GetString "status") "reviewing"}}badge-warning
+            {{else if eq (.Project.GetString "status") "in_progress"}}badge-primary
+            {{else if eq (.Project.GetString "status") "complete"}}badge-success
+            {{else}}badge-ghost{{end}}">
+            {{.Project.GetString "status"}}
+        </span>
+        <span class="badge badge-sm badge-outline">{{.Project.GetString "urgency"}}</span>
+    </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="lg:col-span-1 space-y-6">
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Prospect Info</h2>
+                <div class="space-y-2 text-sm">
+                    <div><span class="font-medium">Name:</span> {{.Project.GetString "prospect_name"}}</div>
+                    <div><span class="font-medium">Email:</span> {{.Project.GetString "prospect_email"}}</div>
+                    <div><span class="font-medium">Type:</span> {{.Project.GetString "asset_type"}}</div>
+                    <div><span class="font-medium">Time:</span> {{.Project.GetString "time_available"}} hrs/wk</div>
+                    <div><span class="font-medium">Revenue Model:</span> {{.Project.GetString "preferred_revenue_model"}}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Asset Description</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "asset_description"}}</p>
+            </div>
+        </div>
+
+        {{if .Project.GetString "asset_origin"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Origin</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "asset_origin"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "who_might_care"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Who Might Care</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "who_might_care"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "existing_proof"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Existing Proof</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "existing_proof"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "current_audience"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Audience / Reach</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "current_audience"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "current_blockers"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Blockers</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "current_blockers"}}</p>
+            </div>
+        </div>
+        {{end}}
+
+        {{if .Project.GetString "previous_attempts"}}
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Previous Attempts</h2>
+                <p class="text-sm text-base-content/70">{{.Project.GetString "previous_attempts"}}</p>
+            </div>
+        </div>
+        {{end}}
+    </div>
+
+    <div class="lg:col-span-2 space-y-6">
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Operator Notes</h2>
+                <form method="POST" action="/admin/projects/{{.Id}}/notes" class="space-y-4">
+                    <div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium">General Notes</span>
+                            <span class="text-xs text-base-content/50 counter" data-target="operator_notes">0 / 50,000</span>
+                        </div>
+                        <textarea name="operator_notes" data-max="50000" oninput="updateCounter(this)" class="textarea w-full h-24 mt-1" placeholder="Notes about the case...">{{.Project.GetString "operator_notes"}}</textarea>
+                    </div>
+                    <div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium">Strategic Insight</span>
+                            <span class="text-xs text-base-content/50 counter" data-target="operator_strategy_notes">0 / 50,000</span>
+                        </div>
+                        <textarea name="operator_strategy_notes" data-max="50000" oninput="updateCounter(this)" class="textarea w-full h-24 mt-1" placeholder="Add your interpretation, commercial instincts, concerns, pattern recognition, likely buyer, suspected offer, positioning idea, or anything the AI should consider.">{{.Project.GetString "operator_strategy_notes"}}</textarea>
+                    </div>
+                    <div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-medium">Constraints / Instructions for AI</span>
+                            <span class="text-xs text-base-content/50 counter" data-target="operator_constraints">0 / 50,000</span>
+                        </div>
+                        <textarea name="operator_constraints" data-max="50000" oninput="updateCounter(this)" class="textarea w-full h-24 mt-1" placeholder="Add any constraints for the AI. Example: avoid SaaS, favor quick cash, assume solo founder, keep first offer under $500, prioritize local business buyers, etc.">{{.Project.GetString "operator_constraints"}}</textarea>
+                    </div>
+                    <div class="flex gap-2">
+                        <select name="status" class="select select-bordered select-sm">
+                            <option value="new" {{if eq (.Project.GetString "status") "new"}}selected{{end}}>New</option>
+                            <option value="reviewing" {{if eq (.Project.GetString "status") "reviewing"}}selected{{end}}>Reviewing</option>
+                            <option value="in_progress" {{if eq (.Project.GetString "status") "in_progress"}}selected{{end}}>In Progress</option>
+                            <option value="complete" {{if eq (.Project.GetString "status") "complete"}}selected{{end}}>Complete</option>
+                        </select>
+                        <button type="submit" class="btn btn-primary btn-sm">Save Notes</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="card-title text-lg">AI Stages</h2>
+                    <form method="POST" action="/admin/projects/{{.Id}}/run-all" style="display:inline">
+                        <button type="submit" class="btn btn-secondary btn-sm">Run All Stages</button>
+                    </form>
+                </div>
+                <div class="space-y-4">
+                    {{range .Stages}}
+                    <div class="border rounded-lg p-4" id="stage-{{.Key}}">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center gap-2">
+                                <span class="badge badge-sm">{{.Order}}</span>
+                                <span class="font-medium">{{.Name}}</span>
+                            </div>
+                            <div class="flex gap-1">
+                                {{if .HasOutput}}
+                                <button type="button" onclick="showPreview('{{.Key}}')" class="btn btn-xs btn-ghost">Preview</button>
+                                {{end}}
+                                <form method="POST" action="/admin/projects/{{$.Id}}/run-stage/{{.Key}}" style="display:inline">
+                                    <button type="submit" class="btn btn-xs btn-primary">
+                                        {{if .HasOutput}}Re-run{{else}}Run{{end}}
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                        {{if .HasOutput}}
+                        <textarea class="hidden" id="stage-md-{{.Key}}">{{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}</textarea>
+                        <div class="stage-output text-sm text-base-content/70 max-h-60 overflow-y-auto mb-2" id="stage-{{.Key}}-output"></div>
+                        <details class="text-xs">
+                            <summary class="cursor-pointer text-base-content/50">Edit output</summary>
+                            <form method="POST" action="/admin/projects/{{$.Id}}/stage/{{.Key}}/edit" class="mt-2 space-y-2">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-sm font-medium">Edited Output</span>
+                                    <span class="text-xs text-base-content/50 counter" data-target="edited_{{.Key}}">0 / 200,000</span>
+                                </div>
+                                <textarea name="operator_edited_output" data-max="200000" oninput="updateCounter(this)" data-counter-id="edited_{{.Key}}" class="textarea w-full h-32">{{if .EditedOutput}}{{.EditedOutput}}{{else}}{{.Output}}{{end}}</textarea>
+                                <div class="flex items-center justify-between">
+                                    <span class="text-sm font-medium">Stage Notes</span>
+                                    <span class="text-xs text-base-content/50 counter" data-target="notes_{{.Key}}">0 / 50,000</span>
+                                </div>
+                                <textarea name="operator_notes" data-max="50000" oninput="updateCounter(this)" data-counter-id="notes_{{.Key}}" class="textarea w-full h-16" placeholder="Notes about this stage...">{{.Notes}}</textarea>
+                                <button type="submit" class="btn btn-xs btn-primary">Save Edits</button>
+                            </form>
+                        </details>
+                        {{else}}
+                        <div class="text-sm text-base-content/50 italic">Not yet generated.</div>
+                        {{end}}
+                    </div>
+                    {{end}}
+                </div>
+            </div>
+        </div>
+
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-lg">Final Report</h2>
+                <p class="text-sm text-base-content/70 mb-4">Generate the final Asset-to-Offer Map report from all stage outputs.</p>
+                <div class="flex gap-2">
+                    <a href="/admin/projects/{{.Id}}/report" class="btn btn-primary btn-sm">View Report</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{range .Stages}}
+{{if .HasOutput}}
+<textarea class="hidden" id="prior-{{.Key}}">{{.PriorOutput}}</textarea>
+<textarea class="hidden" id="prompt-{{.Key}}">{{.Prompt}}</textarea>
+{{end}}
+{{end}}
+
+<dialog id="preview-modal" class="modal">
+    <div class="modal-box w-11/12 max-w-4xl">
+        <form method="dialog">
+            <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2">X</button>
+        </form>
+        <h3 class="font-bold text-lg mb-4" id="modal-title">Stage Preview</h3>
+
+        <div role="tablist" class="tabs tabs-boxed mb-4">
+            <input type="radio" name="preview_tabs" role="tab" class="tab" aria-label="Previous Output" checked="checked" onclick="showTab('prior')" />
+            <input type="radio" name="preview_tabs" role="tab" class="tab" aria-label="Next Prompt" onclick="showTab('prompt')" />
+        </div>
+
+        <div id="tab-prior" class="tab-content">
+            <div class="text-sm text-base-content/50 mb-2">Output from the previous stage (fed into this stage as context):</div>
+            <div id="modal-prior" class="preview-content border rounded-lg p-4 max-h-[50vh] overflow-y-auto bg-base-200"></div>
+        </div>
+
+        <div id="tab-prompt" class="tab-content hidden">
+            <div class="text-sm text-base-content/50 mb-2">Full prompt sent to the AI for this stage:</div>
+            <div id="modal-prompt" class="preview-content border rounded-lg p-4 max-h-[50vh] overflow-y-auto bg-base-200 font-mono text-xs whitespace-pre-wrap"></div>
+        </div>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+        <button>close</button>
+    </form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+function formatNum(n) {
+    return n.toLocaleString();
+}
+
+function updateCounter(el) {
+    var max = parseInt(el.getAttribute('data-max'));
+    var len = el.value.length;
+    var id = el.getAttribute('data-counter-id') || el.getAttribute('name');
+    var counter = document.querySelector('.counter[data-target="' + id + '"]');
+    if (counter) {
+        counter.textContent = formatNum(len) + ' / ' + formatNum(max);
+        if (max > 0 && len > max * 0.9) {
+            counter.classList.add('text-error');
+            counter.classList.remove('text-warning', 'text-base-content/50');
+        } else if (max > 0 && len > max * 0.75) {
+            counter.classList.add('text-warning');
+            counter.classList.remove('text-error', 'text-base-content/50');
+        } else {
+            counter.classList.remove('text-error', 'text-warning');
+            counter.classList.add('text-base-content/50');
+        }
+    }
+}
+
+function initCounters() {
+    document.querySelectorAll('textarea[data-max]').forEach(function(el) {
+        updateCounter(el);
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    initCounters();
+
+    document.querySelectorAll('.stage-output').forEach(function(el) {
+        var key = el.id.replace('stage-', '').replace('-output', '');
+        var md = document.getElementById('stage-md-' + key);
+        if (md) {
+            el.innerHTML = marked.parse(md.value);
+        }
+    });
+});
+
+function showPreview(key) {
+    var modal = document.getElementById('preview-modal');
+    var title = document.getElementById('modal-title');
+    var priorEl = document.getElementById('prior-' + key);
+    var promptEl = document.getElementById('prompt-' + key);
+    var priorContent = document.getElementById('modal-prior');
+    var promptContent = document.getElementById('modal-prompt');
+
+    var names = {
+        'asset_extraction': '1. Asset Extraction',
+        'commercial_interpretation': '2. Commercial Interpretation',
+        'buyer_mapping': '3. Buyer Mapping',
+        'revenue_paths': '4. Revenue Paths',
+        'recommended_offer': '5. Recommended First Offer',
+        'sales_angle': '6. Sales Angle',
+        'pricing_risk': '7. Pricing & Risk',
+        'content_outreach': '8. Content & Outreach Plan',
+        'final_synthesis': '9. Final Synthesis'
+    };
+    title.textContent = names[key] || key;
+
+    if (priorEl && priorEl.value.trim()) {
+        priorContent.innerHTML = marked.parse(priorEl.value);
+    } else {
+        priorContent.innerHTML = '<span class="text-base-content/40 italic">No previous output (first stage).</span>';
+    }
+
+    if (promptEl) {
+        promptContent.textContent = promptEl.value;
+    } else {
+        promptContent.textContent = 'No prompt available.';
+    }
+
+    // Reset to first tab
+    document.querySelector('input[name="preview_tabs"][aria-label="Previous Output"]').checked = true;
+    document.getElementById('tab-prior').classList.remove('hidden');
+    document.getElementById('tab-prompt').classList.add('hidden');
+
+    modal.showModal();
+}
+
+function showTab(tab) {
+    document.getElementById('tab-prior').classList.toggle('hidden', tab !== 'prior');
+    document.getElementById('tab-prompt').classList.toggle('hidden', tab !== 'prompt');
+}
+</script>
+
+<style>
+.stage-output h1 { font-size: 1.25rem; font-weight: 700; margin-top: 1rem; margin-bottom: 0.5rem; }
+.stage-output h2 { font-size: 1.1rem; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.5rem; }
+.stage-output h3 { font-size: 1rem; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.25rem; }
+.stage-output p { margin-bottom: 0.5rem; line-height: 1.6; }
+.stage-output ul, .stage-output ol { margin-left: 1.25rem; margin-bottom: 0.5rem; }
+.stage-output li { margin-bottom: 0.125rem; }
+.stage-output strong { font-weight: 600; }
+.stage-output code { background: oklch(var(--b2)); padding: 0.1rem 0.25rem; border-radius: 0.25rem; font-size: 0.8rem; }
+.stage-output pre { background: oklch(var(--b2)); padding: 0.75rem; border-radius: 0.5rem; overflow-x: auto; margin-bottom: 0.5rem; }
+.stage-output pre code { background: none; padding: 0; }
+.stage-output table { width: 100%; border-collapse: collapse; margin-bottom: 0.5rem; }
+.stage-output th, .stage-output td { border: 1px solid oklch(var(--bc) / 0.2); padding: 0.375rem 0.5rem; text-align: left; font-size: 0.8rem; }
+.stage-output th { background: oklch(var(--b2)); font-weight: 600; }
+.stage-output blockquote { border-left: 3px solid oklch(var(--p)); padding-left: 0.75rem; margin-left: 0; margin-bottom: 0.5rem; color: oklch(var(--bc) / 0.7); }
+
+.preview-content h1 { font-size: 1.25rem; font-weight: 700; margin-top: 1rem; margin-bottom: 0.5rem; }
+.preview-content h2 { font-size: 1.1rem; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.5rem; }
+.preview-content h3 { font-size: 1rem; font-weight: 600; margin-top: 0.75rem; margin-bottom: 0.25rem; }
+.preview-content p { margin-bottom: 0.5rem; line-height: 1.6; }
+.preview-content ul, .preview-content ol { margin-left: 1.25rem; margin-bottom: 0.5rem; }
+.preview-content li { margin-bottom: 0.125rem; }
+.preview-content strong { font-weight: 600; }
+.preview-content code { background: oklch(var(--b2)); padding: 0.1rem 0.25rem; border-radius: 0.25rem; font-size: 0.8rem; }
+.preview-content pre { background: oklch(var(--b2)); padding: 0.75rem; border-radius: 0.5rem; overflow-x: auto; margin-bottom: 0.5rem; }
+.preview-content pre code { background: none; padding: 0; }
+.preview-content table { width: 100%; border-collapse: collapse; margin-bottom: 0.5rem; }
+.preview-content th, .preview-content td { border: 1px solid oklch(var(--bc) / 0.2); padding: 0.375rem 0.5rem; text-align: left; font-size: 0.8rem; }
+.preview-content th { background: oklch(var(--b2)); font-weight: 600; }
+</style>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/admin/projects.html =====
+{{define "title"}}Revenue Forge — Projects{{end}}
+{{define "body"}}
+<div class="flex items-center justify-between mb-6">
+    <h1 class="text-3xl font-bold">Projects</h1>
+</div>
+
+<div class="card bg-base-100 shadow-sm mb-6">
+    <div class="card-body">
+        <form method="GET" action="/admin/projects" class="flex flex-wrap gap-4 items-end">
+            <label class="input w-full max-w-xs">
+                <span class="label">Search</span>
+                <input type="text" name="search" value="{{.Search}}" placeholder="Name, title, email..." />
+            </label>
+            <div class="flex flex-col">
+                <span class="text-sm mb-1">Status</span>
+                <select name="status" class="select">
+                    <option value="">All</option>
+                    <option value="new" {{if eq .StatusFilter "new"}}selected{{end}}>New</option>
+                    <option value="reviewing" {{if eq .StatusFilter "reviewing"}}selected{{end}}>Reviewing</option>
+                    <option value="in_progress" {{if eq .StatusFilter "in_progress"}}selected{{end}}>In Progress</option>
+                    <option value="complete" {{if eq .StatusFilter "complete"}}selected{{end}}>Complete</option>
+                </select>
+            </div>
+            <button type="submit" class="btn btn-sm btn-primary">Filter</button>
+            {{if or .StatusFilter .Search}}
+            <a href="/admin/projects" class="btn btn-sm btn-ghost">Clear</a>
+            {{end}}
+        </form>
+    </div>
+</div>
+
+<div class="card bg-base-100 shadow-sm">
+    <div class="card-body p-0">
+        <div class="overflow-x-auto">
+            <table class="table table-zebra">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Title</th>
+                        <th>Prospect</th>
+                        <th>Status</th>
+                        <th>Urgency</th>
+                        <th>Type</th>
+                        <th>Stages</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{range .Projects}}
+                    <tr>
+                        <td class="text-sm">{{.Created}}</td>
+                        <td class="font-medium">{{.Title}}</td>
+                        <td>{{.ProspectName}}</td>
+                        <td>
+                            <span class="badge badge-sm
+                                {{if eq .Status "new"}}badge-info
+                                {{else if eq .Status "reviewing"}}badge-warning
+                                {{else if eq .Status "in_progress"}}badge-primary
+                                {{else if eq .Status "complete"}}badge-success
+                                {{else}}badge-ghost{{end}}">
+                                {{.Status}}
+                            </span>
+                        </td>
+                        <td>
+                            <span class="badge badge-sm badge-outline">{{.Urgency}}</span>
+                        </td>
+                        <td class="text-sm">{{.AssetType}}</td>
+                        <td>{{.StageProgress}}</td>
+                        <td>
+                            <a href="/admin/projects/{{.Id}}" class="btn btn-sm btn-ghost">Open</a>
+                        </td>
+                    </tr>
+                    {{else}}
+                    <tr>
+                        <td colspan="8" class="text-center py-8 text-base-content/50">
+                            No projects found.
+                        </td>
+                    </tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/admin/report.html =====
+{{define "title"}}Revenue Forge — Report: {{.Project.GetString "project_title"}}{{end}}
+{{define "body"}}
+<div class="mb-6">
+    <a href="/admin/projects/{{.Id}}" class="btn btn-ghost btn-sm">&larr; Back to Project</a>
+    <h1 class="text-3xl font-bold mt-2">Report: {{.Project.GetString "project_title"}}</h1>
+    <p class="text-sm text-base-content/50 mt-1">Edit the markdown on the left. The preview on the right renders as the prospect will see it.</p>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div>
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-sm mb-2">Markdown Source</h2>
+                <form method="POST" action="/admin/projects/{{.Id}}/report">
+                    <textarea name="final_report_markdown" class="textarea w-full font-mono text-sm" rows="30">{{.Report}}</textarea>
+                    <div class="flex gap-2 mt-4">
+                        <button type="submit" class="btn btn-primary btn-sm">Save Report</button>
+                        <a href="/admin/projects/{{.Id}}/report/download" class="btn btn-secondary btn-sm">Download .md</a>
+                        <button type="button" onclick="copyReport()" class="btn btn-ghost btn-sm">Copy</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div>
+        <div class="card bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title text-sm mb-2">Preview</h2>
+                <div id="report-preview" class="prose prose-sm max-w-none max-h-[60vh] overflow-y-auto"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<textarea id="report-md" class="hidden">{{.Report}}</textarea>
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    var md = document.getElementById('report-md').value;
+    document.getElementById('report-preview').innerHTML = marked.parse(md);
+});
+
+function copyReport() {
+    var textarea = document.querySelector('textarea[name="final_report_markdown"]');
+    navigator.clipboard.writeText(textarea.value).then(function() {
+        alert('Report copied to clipboard');
+    });
+}
+</script>
+
+<style>
+#report-preview h1 { font-size: 1.5rem; font-weight: 700; margin-top: 1.5rem; margin-bottom: 0.75rem; }
+#report-preview h2 { font-size: 1.25rem; font-weight: 600; margin-top: 1.25rem; margin-bottom: 0.5rem; }
+#report-preview h3 { font-size: 1.1rem; font-weight: 600; margin-top: 1rem; margin-bottom: 0.5rem; }
+#report-preview p { margin-bottom: 0.75rem; line-height: 1.7; }
+#report-preview ul, #report-preview ol { margin-left: 1.5rem; margin-bottom: 0.75rem; }
+#report-preview li { margin-bottom: 0.25rem; }
+#report-preview strong { font-weight: 600; }
+#report-preview code { background: oklch(var(--b2)); padding: 0.125rem 0.375rem; border-radius: 0.25rem; font-size: 0.875rem; }
+#report-preview pre { background: oklch(var(--b2)); padding: 1rem; border-radius: 0.5rem; overflow-x: auto; margin-bottom: 1rem; }
+#report-preview pre code { background: none; padding: 0; }
+#report-preview table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }
+#report-preview th, #report-preview td { border: 1px solid oklch(var(--bc) / 0.2); padding: 0.5rem 0.75rem; text-align: left; }
+#report-preview th { background: oklch(var(--b2)); font-weight: 600; }
+#report-preview blockquote { border-left: 3px solid oklch(var(--p)); padding-left: 1rem; margin-left: 0; margin-bottom: 0.75rem; color: oklch(var(--bc) / 0.7); }
+#report-preview hr { border: none; border-top: 1px solid oklch(var(--bc) / 0.2); margin: 1.5rem 0; }
+</style>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/dashboard.html =====
+{{define "title"}}Revenue Forge — My Submissions{{end}}
+{{define "body"}}
+<div class="max-w-3xl mx-auto">
+    <div class="mb-6">
+        <a href="/" class="btn btn-ghost btn-sm">&larr; Back to Home</a>
+        <h1 class="text-3xl font-bold mt-2">My Submissions</h1>
+        <p class="text-base-content/60 mt-1">Track the status of your Revenue Forge intake submissions.</p>
+    </div>
+
+    <div class="card bg-base-100 shadow-sm mb-6">
+        <div class="card-body">
+            <form method="GET" action="/dashboard" class="flex gap-3 items-end">
+                <label class="input w-full flex-1">
+                    <span class="label">Enter the email you used for your submission</span>
+                    <input type="email" name="email" value="{{.Email}}" required placeholder="your@email.com" />
+                </label>
+                <button type="submit" class="btn btn-primary">Look Up</button>
+            </form>
+        </div>
+    </div>
+
+    {{if .Email}}
+        {{if .Projects}}
+            <div class="card bg-base-100 shadow-sm">
+                <div class="card-body">
+                    <h2 class="card-title">Submissions for {{.Email}}</h2>
+                    <div class="space-y-4">
+                        {{range .Projects}}
+                        <div class="border rounded-lg p-4">
+                            <div class="flex flex-wrap items-start justify-between gap-2 mb-2">
+                                <div>
+                                    <h3 class="font-bold text-lg">{{.Title}}</h3>
+                                    <p class="text-sm text-base-content/50">Submitted {{.Created}}</p>
+                                </div>
+                                <span class="badge badge-sm
+                                    {{if eq .Status "new"}}badge-info
+                                    {{else if eq .Status "reviewing"}}badge-warning
+                                    {{else if eq .Status "in_progress"}}badge-primary
+                                    {{else if eq .Status "complete"}}badge-success
+                                    {{else}}badge-ghost{{end}}">
+                                    {{if eq .Status "new"}}New
+                                    {{else if eq .Status "reviewing"}}Reviewing
+                                    {{else if eq .Status "in_progress"}}In Progress
+                                    {{else if eq .Status "complete"}}Complete
+                                    {{else}}{{.Status}}{{end}}
+                                </span>
+                            </div>
+
+                            <p class="text-sm text-base-content/70 mb-3">{{.Description}}</p>
+
+                            <div class="flex flex-wrap gap-2 text-xs mb-2">
+                                <span class="badge badge-outline badge-sm">{{.AssetType}}</span>
+                                <span class="badge badge-outline badge-sm">{{.Urgency}}</span>
+                                <span class="badge badge-outline badge-sm">{{.TimeAvailable}} hrs/wk</span>
+                                {{if .StageCount}}
+                                <span class="badge badge-soft badge-primary badge-sm">{{.StageCount}}/9 stages complete</span>
+                                {{end}}
+                            </div>
+
+                            {{if eq .Status "new"}}
+                            <p class="text-xs text-base-content/50">Your submission is in the queue and will be reviewed soon.</p>
+                            {{else if eq .Status "reviewing"}}
+                            <p class="text-xs text-base-content/50">An operator is reviewing your submission and adding context for the AI.</p>
+                            {{else if eq .Status "in_progress"}}
+                            <p class="text-xs text-base-content/50">Your Asset-to-Offer Map is being generated. Check back soon.</p>
+                            {{else if eq .Status "complete"}}
+                            <p class="text-xs text-success mb-2">Your Asset-to-Offer Map is ready!</p>
+                            <a href="/dashboard/report/{{.Id}}?email={{$.Email}}" class="btn btn-sm btn-primary">View Report</a>
+                            {{end}}
+                        </div>
+                        {{end}}
+                    </div>
+                </div>
+            </div>
+        {{else}}
+            <div class="alert alert-info">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                <span>No submissions found for <strong>{{.Email}}</strong>. Make sure you entered the same email you used on the intake form.</span>
+            </div>
+        {{end}}
+    {{end}}
+</div>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/dashboard_report.html =====
+{{define "title"}}Revenue Forge — Your Report: {{.Project.GetString "project_title"}}{{end}}
+{{define "body"}}
+<div class="max-w-3xl mx-auto">
+    <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
+        <div>
+            <a href="/dashboard?email={{.Email}}" class="btn btn-ghost btn-sm">&larr; Back to My Submissions</a>
+            <h1 class="text-3xl font-bold mt-2">Asset-to-Offer Map</h1>
+            <p class="text-base-content/60">{{.Project.GetString "project_title"}}</p>
+        </div>
+        <div class="flex gap-2">
+            <button onclick="copyReport()" class="btn btn-sm btn-ghost">Copy</button>
+            <button onclick="downloadReport()" class="btn btn-sm btn-secondary">Download .md</button>
+        </div>
+    </div>
+
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body">
+            <div id="report-content" class="prose prose-sm max-w-none"></div>
+        </div>
+    </div>
+
+    <textarea id="report-md" class="hidden">{{.Report}}</textarea>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    var md = document.getElementById('report-md').value;
+    document.getElementById('report-content').innerHTML = marked.parse(md);
+});
+
+function copyReport() {
+    var md = document.getElementById('report-md').value;
+    navigator.clipboard.writeText(md).then(function() {
+        alert('Report copied to clipboard');
+    });
+}
+
+function downloadReport() {
+    var md = document.getElementById('report-md').value;
+    var title = {{.Project.GetString "project_title"}} || 'revenue-forge-report';
+    var filename = title.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.md';
+    var blob = new Blob([md], {type: 'text/markdown'});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+}
+</script>
+
+<style>
+#report-content h1 { font-size: 1.5rem; font-weight: 700; margin-top: 1.5rem; margin-bottom: 0.75rem; }
+#report-content h2 { font-size: 1.25rem; font-weight: 600; margin-top: 1.25rem; margin-bottom: 0.5rem; }
+#report-content h3 { font-size: 1.1rem; font-weight: 600; margin-top: 1rem; margin-bottom: 0.5rem; }
+#report-content p { margin-bottom: 0.75rem; line-height: 1.7; }
+#report-content ul, #report-content ol { margin-left: 1.5rem; margin-bottom: 0.75rem; }
+#report-content li { margin-bottom: 0.25rem; }
+#report-content strong { font-weight: 600; }
+#report-content code { background: oklch(var(--b2)); padding: 0.125rem 0.375rem; border-radius: 0.25rem; font-size: 0.875rem; }
+#report-content pre { background: oklch(var(--b2)); padding: 1rem; border-radius: 0.5rem; overflow-x: auto; margin-bottom: 1rem; }
+#report-content pre code { background: none; padding: 0; }
+#report-content table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }
+#report-content th, #report-content td { border: 1px solid oklch(var(--bc) / 0.2); padding: 0.5rem 0.75rem; text-align: left; }
+#report-content th { background: oklch(var(--b2)); font-weight: 600; }
+#report-content blockquote { border-left: 3px solid oklch(var(--p)); padding-left: 1rem; margin-left: 0; margin-bottom: 0.75rem; color: oklch(var(--bc) / 0.7); }
+#report-content hr { border: none; border-top: 1px solid oklch(var(--bc) / 0.2); margin: 1.5rem 0; }
+</style>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/help.html =====
+{{define "title"}}Revenue Forge — Help{{end}}
+{{define "body"}}
+<div class="max-w-4xl mx-auto">
+    <div class="mb-6">
+        <a href="/" class="btn btn-ghost btn-sm">&larr; Back to Home</a>
+        <h1 class="text-3xl font-bold mt-2">Help &amp; Documentation</h1>
+        <p class="text-base-content/60 mt-1">Everything you need to use Revenue Forge effectively.</p>
+    </div>
+
+    <div role="tablist" class="tabs tabs-box mb-6">
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="Getting Started" checked="checked" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">Getting Started</h2>
+
+            <div class="alert alert-info mb-6">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                <span>Revenue Forge has two sides: a <strong>public intake form</strong> for prospects and an <strong>operator admin area</strong> for running AI stages. Prospects can also track their submissions from the <a href="/dashboard" class="link link-primary">dashboard</a>.</span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="card bg-base-200 shadow-sm">
+                    <div class="card-body">
+                        <h3 class="card-title text-lg">1. Set Up Admin Account</h3>
+                        <p class="text-sm text-base-content/70">On first run, create a superuser account:</p>
+                        <div class="mockup-code text-xs"><pre><code>./revenueforge.exe superuser create your@email.com password</code></pre></div>
+                    </div>
+                </div>
+                <div class="card bg-base-200 shadow-sm">
+                    <div class="card-body">
+                        <h3 class="card-title text-lg">2. Start the Server</h3>
+                        <p class="text-sm text-base-content/70">Run the application:</p>
+                        <div class="mockup-code text-xs"><pre><code>./revenueforge.exe serve</code></pre></div>
+                    </div>
+                </div>
+                <div class="card bg-base-200 shadow-sm">
+                    <div class="card-body">
+                        <h3 class="card-title text-lg">3. Share Intake Form</h3>
+                        <p class="text-sm text-base-content/70">Send prospects to <span class="badge badge-primary badge-sm">http://yourhost:8090/intake</span>. No login required for them.</p>
+                    </div>
+                </div>
+                <div class="card bg-base-200 shadow-sm">
+                    <div class="card-body">
+                        <h3 class="card-title text-lg">4. Run AI Stages</h3>
+                        <p class="text-sm text-base-content/70">Log in at <span class="badge badge-secondary badge-sm">/login</span>, open a project, add notes, and run stages.</p>
+                    </div>
+                </div>
+            </div>
+
+            <h3 class="text-xl font-bold mt-8 mb-3">Seed Test Data</h3>
+            <p class="text-sm text-base-content/70 mb-3">Load 6 sample projects to test the workflow without waiting for real submissions:</p>
+            <div class="mockup-code text-xs mb-4"><pre><code>./revenueforge.exe seed</code></pre></div>
+            <div class="flex flex-wrap gap-2">
+                <span class="badge badge-outline">Crucible</span>
+                <span class="badge badge-outline">Write-Right</span>
+                <span class="badge badge-outline">AI Email Responder</span>
+                <span class="badge badge-outline">Book Builder</span>
+                <span class="badge badge-outline">Melodia Speakers</span>
+                <span class="badge badge-outline">Botanical Table Cordials</span>
+            </div>
+        </div>
+
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="Workflow" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">Operator Workflow</h2>
+
+            <ul class="steps steps-vertical mb-6">
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Intake Submitted</div>
+                        <div class="text-sm text-base-content/60">Prospect fills out the public intake form. A project record is created with status <span class="badge badge-info badge-sm">new</span>.</div>
+                    </div>
+                </li>
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Operator Reviews</div>
+                        <div class="text-sm text-base-content/60">Open the project in the admin area. Read the intake data, uploaded files, and prospect answers.</div>
+                    </div>
+                </li>
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Add Operator Notes</div>
+                        <div class="text-sm text-base-content/60">Add general notes, strategic insight, and AI constraints before running any stages. This context improves AI output quality.</div>
+                    </div>
+                </li>
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Run AI Stages</div>
+                        <div class="text-sm text-base-content/60">Run stages one at a time or use <span class="badge badge-primary badge-sm">Run All</span>. Each stage builds on previous outputs.</div>
+                    </div>
+                </li>
+                <li class="step step-primary">
+                    <div>
+                        <div class="font-bold">Review &amp; Edit</div>
+                        <div class="text-sm text-base-content/60">Review each stage output. Edit or add notes. Re-run stages if needed.</div>
+                    </div>
+                </li>
+                <li class="step step-success">
+                    <div>
+                        <div class="font-bold">Final Report</div>
+                        <div class="text-sm text-base-content/60">The final synthesis creates an Asset-to-Offer Map. Edit, copy, or download as Markdown.</div>
+                    </div>
+                </li>
+            </ul>
+
+            <div class="alert alert-warning">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
+                <span><strong>Important:</strong> Always add your operator notes and strategic insight BEFORE running AI stages. The AI uses this context to produce better, more relevant output.</span>
+            </div>
+        </div>
+
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="AI Stages" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">AI Stages Explained</h2>
+
+            <p class="text-base-content/70 mb-6">Revenue Forge runs 9 sequential AI stages. Each stage analyzes the prospect data and produces structured output. Earlier stages feed into later ones.</p>
+
+            <div class="space-y-3">
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">1</span> Asset Extraction
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Identifies the real commercial asset from the intake. Separates what the prospect actually has from what they think they have. Highlights hidden assets and weak claims.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Plain-English summary, asset list with format/state/usefulness, hidden assets, weak claims, operator attention points.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">2</span> Commercial Interpretation
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Interprets the asset commercially. Identifies strengths, weaknesses, fastest path to money, and ranks business model fit (productized service, consulting, digital product, course, subscription, SaaS, licensing).</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> What it really is, strengths/weaknesses, fastest path to money, business model ranking with fit scores.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">3</span> Buyer Mapping
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Identifies who might buy. Maps primary buyer (pain, trigger event, where to find them, objections), secondary buyers, bad-fit buyers, and recommends the best first niche.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Primary buyer profile, 2-4 secondary buyers, bad-fit buyers, best first niche recommendation.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">4</span> Revenue Paths
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Generates 3 revenue paths: fast cash, repeatable productized, and long-term scalable. Each includes offer name, buyer, promise, price range, delivery method, time to first sale, difficulty, risks, and why it might work or fail.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> 3 detailed revenue paths with recommendation for best first path.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">5</span> Recommended First Offer
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Chooses one offer to test first. Defines the offer name, buyer, promise, what is included/excluded, beta and full price, delivery process, required inputs, success criteria, and why this is the best first test.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Complete offer specification with pricing and delivery details.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">6</span> Sales Angle
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Turns the offer into sales language. One-sentence pitch, landing page hero/subhead, three main bullets, CTA, who it is for/not for, objection replies, and 5 story-selling post ideas.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Ready-to-use sales copy and content ideas.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">7</span> Pricing &amp; Risk
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Stress-tests the offer. Pricing recommendation (beta, standard, premium, upsell), delivery burden, margin assessment, risks, reasons people might not buy, what must be true, simplifications, and kill criteria.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Pricing tiers, risk analysis, kill criteria.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-primary badge-sm mr-2">8</span> Content &amp; Outreach Plan
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Creates a 30-day test plan. Weekly breakdown, 10 content ideas with hooks/POV/CTA, 5 direct outreach messages, newsletter lead magnet idea, minimum viable funnel, and metrics to track.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Actionable 30-day experiment plan.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">
+                        <span class="badge badge-success badge-sm mr-2">9</span> Final Synthesis
+                    </div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Creates the final customer-facing Asset-to-Offer Map report. Combines all previous stages into a polished, practical document with: Asset Summary, Commercial Interpretation, Buyer Map, Revenue Paths, Recommended Offer, Sales Angle, 30-Day Experiment, Risks &amp; Assumptions, and Next 7 Actions.</p>
+                        <p class="text-xs text-base-content/50 mt-2"><strong>Output:</strong> Complete Asset-to-Offer Map report.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="Intake Form" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">Intake Form Guide</h2>
+
+            <p class="text-base-content/70 mb-6">The intake form is the public-facing page where prospects submit their asset information. Here is what each section collects and why.</p>
+
+            <div class="overflow-x-auto">
+                <table class="table table-zebra">
+                    <thead>
+                        <tr>
+                            <th>Field</th>
+                            <th>Required</th>
+                            <th>Purpose</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="font-medium">Name</td>
+                            <td><span class="badge badge-success badge-sm">Yes</span></td>
+                            <td class="text-sm">Identifies the prospect</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Email</td>
+                            <td><span class="badge badge-success badge-sm">Yes</span></td>
+                            <td class="text-sm">Contact for follow-up</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Project Title</td>
+                            <td><span class="badge badge-success badge-sm">Yes</span></td>
+                            <td class="text-sm">Short name for the asset (e.g., "Crucible Notes")</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Asset Description</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">What the asset is in plain language</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Asset Type</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Category: course, scripts, code, method, notes, etc. (multi-select)</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Origin</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Where it came from and why it was created</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Possible Buyers</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Who might care about this asset</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Existing Proof</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Evidence the asset is useful (clients, results, feedback)</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Audience / Reach</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Existing audience, list, following, or network</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Blockers</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">What is stopping revenue now</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Previous Attempts</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Past tries at selling or packaging</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Time Available</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Hours per week they can dedicate</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Revenue Model</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">Preferred model: consulting, product, course, etc. (multi-select)</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">Urgency</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">How quickly they want to act</td>
+                        </tr>
+                        <tr>
+                            <td class="font-medium">File Uploads</td>
+                            <td><span class="badge badge-ghost badge-sm">No</span></td>
+                            <td class="text-sm">PDF, TXT, MD, DOCX, CSV, images, ZIP</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="alert alert-info mt-6">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                <span>The more detail the prospect provides, the better the AI output. Encourage thorough descriptions and real examples of proof.</span>
+            </div>
+        </div>
+
+        <input type="radio" name="help_tabs" role="tab" class="tab" aria-label="Troubleshooting" />
+        <div role="tabpanel" class="tab-content bg-base-100 border-base-300 rounded-box p-6">
+            <h2 class="text-2xl font-bold mb-4">Troubleshooting</h2>
+
+            <div class="space-y-3">
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Port already in use</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">PocketBase defaults to port 8090. If another service uses it:</p>
+                        <div class="mockup-code text-xs mt-2"><pre><code>./revenueforge.exe serve --http=8080</code></pre></div>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">AI call fails or times out</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Check that your AI endpoint is running and reachable. The default endpoint is <code>http://192.168.1.138:1234</code>. To change it, edit the <code>callAI</code> function in <code>cmd/revenueforge/handlers_ai.go</code>.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Collections not created</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Collections are created automatically on first run. If something went wrong, delete the <code>pb_data</code> directory and restart the server. This will reset all data.</p>
+                        <div class="alert alert-warning mt-2"><span>This deletes all existing projects and data.</span></div>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Cannot log in to admin</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Recreate the superuser account:</p>
+                        <div class="mockup-code text-xs mt-2"><pre><code>./revenueforge.exe superuser create your@email.com newpassword</code></pre></div>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Template errors on page load</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Ensure the <code>templates/</code> directory is in the same directory as the binary. Templates are loaded from disk on each request during development.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">Stage output is empty or garbled</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">The AI model may not have enough context. Add more detail in the operator notes and strategic insight fields before re-running the stage. Also check that the AI model name matches what your endpoint supports.</p>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">How do I change the AI model?</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Edit the <code>callAI</code> function in <code>cmd/revenueforge/handlers_ai.go</code>. Change the model name in the JSON body:</p>
+                        <div class="mockup-code text-xs mt-2"><pre><code>"model": "your-model-name"</code></pre></div>
+                    </div>
+                </div>
+
+                <div class="collapse collapse-arrow bg-base-200">
+                    <input type="checkbox" />
+                    <div class="collapse-title font-medium">How do I back up my data?</div>
+                    <div class="collapse-content">
+                        <p class="text-sm text-base-content/70">Copy the <code>pb_data</code> directory. It contains the SQLite database and all uploaded files. You can also use PocketBase's built-in backup feature from the admin dashboard at <code>http://127.0.0.1:8090/_/</code>.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="card bg-base-200 shadow-sm">
+        <div class="card-body">
+            <h2 class="card-title">Quick Reference</h2>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                <div>
+                    <div class="font-bold mb-1">Public URLs</div>
+                    <ul class="list-disc list-inside text-base-content/70 space-y-1">
+                        <li><code>/</code> — Landing page</li>
+                        <li><code>/intake</code> — Intake form</li>
+                        <li><code>/dashboard</code> — Prospect dashboard</li>
+                        <li><code>/dashboard/report/{id}</code> — Report view</li>
+                    </ul>
+                </div>
+                <div>
+                    <div class="font-bold mb-1">Admin URLs</div>
+                    <ul class="list-disc list-inside text-base-content/70 space-y-1">
+                        <li><code>/login</code> — Login</li>
+                        <li><code>/admin/projects</code> — Project list</li>
+                        <li><code>/admin/projects/{id}</code> — Detail</li>
+                        <li><code>/admin/projects/{id}/report</code> — Report</li>
+                    </ul>
+                </div>
+                <div>
+                    <div class="font-bold mb-1">Status Values</div>
+                    <ul class="list-disc list-inside text-base-content/70 space-y-1">
+                        <li><span class="badge badge-info badge-xs">new</span> Just submitted</li>
+                        <li><span class="badge badge-warning badge-xs">reviewing</span> Operator reviewing</li>
+                        <li><span class="badge badge-primary badge-xs">in_progress</span> Running stages</li>
+                        <li><span class="badge badge-success badge-xs">complete</span> Done</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/index.html =====
+{{define "title"}}Revenue Forge — Turn Dormant Assets Into Revenue{{end}}
+{{define "body"}}
+<div class="hero min-h-[60vh]">
+    <div class="hero-content text-center">
+        <div class="max-w-2xl">
+            <h1 class="text-5xl font-bold">Turn dormant assets into revenue experiments.</h1>
+            <p class="py-6 text-lg text-base-content/70">
+                Revenue Forge helps turn unused ideas, notes, tools, methods, documents, archives, and half-built projects into clear offers, buyer maps, pricing ideas, and 30-day sales experiments.
+            </p>
+            <a href="/intake" class="btn btn-primary btn-lg">Start Intake</a>
+            <p class="mt-3 text-sm text-base-content/50">Already submitted? <a href="/dashboard" class="link link-primary">Check your submissions</a></p>
+        </div>
+    </div>
+</div>
+
+<div class="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-4xl mx-auto mt-12">
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body">
+            <h2 class="card-title text-lg">What You Get</h2>
+            <ul class="list-disc list-inside text-sm space-y-1 text-base-content/70">
+                <li>Asset diagnosis</li>
+                <li>Commercial interpretation</li>
+                <li>Buyer map</li>
+                <li>Revenue path options</li>
+                <li>Recommended first offer</li>
+                <li>Sales angle</li>
+                <li>30-day experiment</li>
+            </ul>
+        </div>
+    </div>
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body">
+            <h2 class="card-title text-lg">Who It Is For</h2>
+            <ul class="list-disc list-inside text-sm space-y-1 text-base-content/70">
+                <li>Consultants</li>
+                <li>Creators</li>
+                <li>Founders</li>
+                <li>Developers</li>
+                <li>Writers</li>
+                <li>Experts</li>
+                <li>Small business owners</li>
+                <li>People with useful material they have not packaged yet</li>
+            </ul>
+        </div>
+    </div>
+    <div class="card bg-base-100 shadow-sm">
+        <div class="card-body">
+            <h2 class="card-title text-lg">Who It Is Not For</h2>
+            <ul class="list-disc list-inside text-sm space-y-1 text-base-content/70">
+                <li>People with no asset</li>
+                <li>People unwilling to test an offer</li>
+                <li>People looking for passive income magic</li>
+                <li>People who want a full business built for them overnight</li>
+            </ul>
+        </div>
+    </div>
+</div>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/intake.html =====
+{{define "title"}}Revenue Forge — Intake{{end}}
+{{define "body"}}
+<div class="max-w-3xl mx-auto">
+    <div class="text-center mb-8">
+        <h1 class="text-4xl font-bold mb-4">What do you have that might be worth turning into revenue?</h1>
+        <p class="text-base-content/70">
+            Send one asset, idea, archive, skill, method, half-built project, or body of knowledge. Revenue Forge will turn it into an Asset-to-Offer Map with buyer options, offer angles, pricing ideas, content ideas, and a 30-day experiment.
+        </p>
+    </div>
+
+    <form method="POST" action="/intake" class="space-y-6">
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Contact</legend>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="input w-full">
+                        <span class="label">Name</span>
+                        <input type="text" name="prospect_name" required maxlength="200" placeholder="Your name" data-max="200" oninput="updateCounter(this)" />
+                    </label>
+                    <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="prospect_name">200</span> remaining</span>
+                </div>
+                <div>
+                    <label class="input w-full">
+                        <span class="label">Email</span>
+                        <input type="email" name="prospect_email" required placeholder="your@email.com" />
+                    </label>
+                </div>
+            </div>
+            <div class="mt-4">
+                <label class="input w-full">
+                    <span class="label">Project / Asset Title</span>
+                    <input type="text" name="project_title" required maxlength="300" placeholder="Give your asset a short name" data-max="300" oninput="updateCounter(this)" />
+                </label>
+                <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="project_title">300</span> remaining</span>
+            </div>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Asset Description</legend>
+            <p class="label text-base-content/50 mb-2">The more detail, the better the AI output</p>
+            <textarea name="asset_description" maxlength="32000" class="textarea w-full h-32" placeholder="Be as specific as you can. Include format, quantity, topic, audience, and any results you have seen." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="asset_description">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Asset Type</legend>
+            <p class="label text-base-content/50">Select all that apply.</p>
+            <div class="grid grid-cols-2 md:grid-cols-3 gap-2">
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="course" class="checkbox checkbox-sm" />
+                    <span class="label-text">Old course material</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="scripts" class="checkbox checkbox-sm" />
+                    <span class="label-text">Scripts</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="code" class="checkbox checkbox-sm" />
+                    <span class="label-text">Code</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="method" class="checkbox checkbox-sm" />
+                    <span class="label-text">Consulting method</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="notes" class="checkbox checkbox-sm" />
+                    <span class="label-text">Notes</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="newsletter" class="checkbox checkbox-sm" />
+                    <span class="label-text">Newsletter archive</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="deck" class="checkbox checkbox-sm" />
+                    <span class="label-text">Workshop deck</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="spreadsheet" class="checkbox checkbox-sm" />
+                    <span class="label-text">Spreadsheet</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="SOPs" class="checkbox checkbox-sm" />
+                    <span class="label-text">SOPs</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="research" class="checkbox checkbox-sm" />
+                    <span class="label-text">Research</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="idea" class="checkbox checkbox-sm" />
+                    <span class="label-text">Product idea</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="half_built_app" class="checkbox checkbox-sm" />
+                    <span class="label-text">Half-built app</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="expertise" class="checkbox checkbox-sm" />
+                    <span class="label-text">Niche expertise</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="asset_type" value="other" class="checkbox checkbox-sm" />
+                    <span class="label-text">Other</span>
+                </label>
+            </div>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Origin</legend>
+            <p class="label text-base-content/50 mb-2">Optional but helpful</p>
+            <textarea name="asset_origin" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Created for a client project, built as a side project, accumulated over 10 years of consulting..." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="asset_origin">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Possible Buyers</legend>
+            <p class="label text-base-content/50 mb-2">Be as specific as you can</p>
+            <textarea name="who_might_care" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Freelance designers who struggle with pricing, SaaS founders who need onboarding emails, consultants who want to productize..." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="who_might_care">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Existing Proof</legend>
+            <p class="label text-base-content/50 mb-2">Optional but strengthens your map</p>
+            <textarea name="existing_proof" maxlength="32000" class="textarea w-full h-24" placeholder="Examples: clients helped, money made, audience feedback, personal results, repeated questions, past demand, working prototype, testimonials..." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="existing_proof">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Audience / Reach</legend>
+            <p class="label text-base-content/50 mb-2">Optional</p>
+            <textarea name="current_audience" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. 2,000 email subscribers, 500 LinkedIn followers, 10 past clients..." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="current_audience">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Blockers</legend>
+            <p class="label text-base-content/50 mb-2">Optional</p>
+            <textarea name="current_blockers" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Don't know how to price it, no time to build a landing page, unsure who the buyer is..." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="current_blockers">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Previous Attempts</legend>
+            <p class="label text-base-content/50 mb-2">Optional</p>
+            <textarea name="previous_attempts" maxlength="32000" class="textarea w-full h-24" placeholder="e.g. Posted on Twitter, got some interest but never followed through..." data-max="32000" oninput="updateCounter(this)"></textarea>
+            <span class="text-xs text-base-content/50 mt-1 ml-1 block"><span data-counter="previous_attempts">32,000</span> remaining</span>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Time and Energy</legend>
+            <select name="time_available" class="select">
+                <option value="" disabled selected>Select time available</option>
+                <option value="1-2">1-2 hours/week</option>
+                <option value="3-5">3-5 hours/week</option>
+                <option value="5-10">5-10 hours/week</option>
+                <option value="10+">10+ hours/week</option>
+            </select>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Preferred Revenue Model</legend>
+            <p class="label text-base-content/50">Select up to 8 that interest you.</p>
+            <div class="grid grid-cols-2 gap-2">
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="consulting" class="checkbox checkbox-sm" />
+                    <span class="label-text">Quick consulting/service revenue</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="productized_service" class="checkbox checkbox-sm" />
+                    <span class="label-text">Productized service</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="digital_product" class="checkbox checkbox-sm" />
+                    <span class="label-text">Digital product</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="course" class="checkbox checkbox-sm" />
+                    <span class="label-text">Course/workshop</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="subscription" class="checkbox checkbox-sm" />
+                    <span class="label-text">Subscription</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="saas" class="checkbox checkbox-sm" />
+                    <span class="label-text">SaaS/tool</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="licensing" class="checkbox checkbox-sm" />
+                    <span class="label-text">Licensing</span>
+                </label>
+                <label class="label cursor-pointer justify-start gap-2">
+                    <input type="checkbox" name="preferred_revenue_model" value="not_sure" class="checkbox checkbox-sm" />
+                    <span class="label-text">Not sure</span>
+                </label>
+            </div>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">Urgency</legend>
+            <select name="urgency" class="select">
+                <option value="" disabled selected>Select urgency</option>
+                <option value="curious">Curious</option>
+                <option value="test_soon">I want to test this soon</option>
+                <option value="need_quickly">I need revenue quickly</option>
+                <option value="act_immediately">I am ready to act immediately</option>
+            </select>
+        </fieldset>
+
+        <fieldset class="fieldset bg-base-100 border-base-300 rounded-box p-6 border">
+            <legend class="fieldset-legend text-lg font-bold">File Uploads (Optional)</legend>
+            <p class="label text-base-content/50">PDF, TXT, Markdown, DOCX, CSV, screenshots/images, ZIP</p>
+            <input type="file" name="uploaded_files" multiple accept=".pdf,.txt,.md,.docx,.csv,.png,.jpg,.jpeg,.zip" class="file-input" />
+        </fieldset>
+
+        <div class="text-center">
+            <button type="submit" class="btn btn-primary btn-lg">Submit Intake</button>
+        </div>
+    </form>
+</div>
+
+<script>
+function updateCounter(el) {
+    var name = el.name;
+    var max = parseInt(el.dataset.max) || 0;
+    var remaining = max - el.value.length;
+    var counter = document.querySelector('[data-counter="' + name + '"]');
+    if (counter) {
+        counter.textContent = remaining.toLocaleString();
+        counter.className = remaining < 0 ? 'text-error' : remaining < 100 ? 'text-warning' : '';
+    }
+}
+
+document.querySelector('form').addEventListener('submit', function(e) {
+    var assetTypes = document.querySelectorAll('input[name="asset_type"]:checked');
+    if (assetTypes.length > 14) {
+        e.preventDefault();
+        alert('You can select up to 14 asset types. You selected ' + assetTypes.length + '.');
+        return false;
+    }
+    var revenueModels = document.querySelectorAll('input[name="preferred_revenue_model"]:checked');
+    if (revenueModels.length > 8) {
+        e.preventDefault();
+        alert('You can select up to 8 revenue models. You selected ' + revenueModels.length + '.');
+        return false;
+    }
+});
+</script>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/layout.html =====
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{block "title" .}}Revenue Forge{{end}}</title>
+    <link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css" />
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link href="https://cdn.jsdelivr.net/npm/daisyui@5/themes.css" rel="stylesheet" type="text/css" />
+    <link href="/css/style.css" rel="stylesheet" />
+</head>
+<body class="min-h-screen bg-base-200">
+    <nav class="navbar bg-base-100 shadow-sm">
+        <div class="container mx-auto">
+            <a href="/" class="text-xl font-bold">Revenue Forge</a>
+            <div class="ml-auto flex gap-2">
+                <a href="/help" class="btn btn-ghost btn-sm">Help</a>
+                <a href="/intake" class="btn btn-ghost btn-sm">Intake</a>
+                <a href="/dashboard" class="btn btn-ghost btn-sm">Dashboard</a>
+                <a href="/admin/projects" class="btn btn-ghost btn-sm">Admin</a>
+            </div>
+        </div>
+    </nav>
+    <main class="container mx-auto py-8 px-4">
+        {{block "body" .}}{{end}}
+    </main>
+    <footer class="footer footer-center p-4 bg-base-100 text-base-content">
+        <div>Revenue Forge MVP &middot; <a href="/help" class="link link-hover text-sm">Help</a></div>
+    </footer>
+</body>
+</html>
+
+
+===== /d/Dev/revenue_forge/templates/login.html =====
+{{define "title"}}Revenue Forge — Login{{end}}
+{{define "body"}}
+<div class="hero min-h-[50vh]">
+    <div class="hero-content">
+        <div class="card bg-base-100 shadow-sm w-96">
+            <div class="card-body">
+                <h2 class="card-title text-center w-full">Login</h2>
+                {{if .Error}}
+                <div class="alert alert-error alert-sm mb-2">
+                    <span>{{.Error}}</span>
+                </div>
+                {{end}}
+                <form method="POST" action="/login" class="space-y-4">
+                    <label class="input w-full">
+                        <span class="label">Email</span>
+                        <input type="email" name="email" required placeholder="your@email.com" />
+                    </label>
+                    <label class="input w-full">
+                        <span class="label">Password</span>
+                        <input type="password" name="password" required placeholder="Password" />
+                    </label>
+                    <button type="submit" class="btn btn-primary w-full">Login</button>
+                </form>
+                
+                <div class="divider">or</div>
+                
+                <div class="space-y-2">
+                    <a href="/auth/oauth2/google" class="btn btn-outline w-full">
+                        <svg class="w-5 h-5 mr-2" viewBox="0 0 24 24"><path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5 confirmations-5.29-4.15-10.06-1.73-5.06-6.36-5.06-9.42c-12.76 0-23.18 10.42-23.18 23.18s10.42 23.18 23.18 23.18c10.95 0 19.943-7.821 21.682-17.802" fill-opacity="0"/><path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.42 1 3.36 3.34 1 6.82l3.87 3.01C5.87 7.702 8.67 5.38 12 5.38z"/><path fill="currentColor" d="M1 6.82l3.87 3.01C5.25 12.46 6.71 15.92 9 18.18l-.01.01L12 5.38c-.874-4.651-4.046-6.151-7.312-6.151-4.23 0-7.688 3.458-7.688 7.688 0 2.183.925 4.258 2.542 5.696C-.595 9.524-.369 7.981 1 6.82z" fill-opacity="0"/><path fill="none" stroke="currentColor" stroke-width="0" d="M12 5.38c2.65 0 5.06.957 6.936 2.546L12.69 8.4c-1.376-.73-2.986-1.168-4.69-1.168-6.108 0-11.056 4.82-11.304 10.88l4.308 3.677c-1.18-.95-1.29-.43 0-.89"/></svg>
+                        Login with Google
+                    </a>
+                    <a href="/auth/oauth2/github" class="btn btn-outline w-full">
+                        <svg class="w-5 h-5 mr-2" viewBox="0 0 24 24"><path fill="currentColor" d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.776.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+                        Login with GitHub
+                    </a>
+                </div>
+                
+                <p class="textGPS text-center text-sm">
+                    Don't have an account? <a href="/register" class="link">Register</a>
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/register.html =====
+{{define "title"}}Revenue Forge — Register{{end}}
+{{define "body"}}
+<div class="hero min-h-[50vh]">
+    <div class="hero-content">
+        <div class="card bg-base-100 shadow-sm w-96">
+            <div class="card-body">
+                <h2 class="card-title text-center w-full">Create Account</h2>
+                {{if .Error}}
+                <div class="alert alert-error alert-sm mb-2">
+                    <span>{{.Error}}</span>
+                </div>
+                {{end}}
+                <form method="POST" action="/register" class="space-y-4">
+                    <label class="input w-full">
+                        <span class="label">Name</span>
+                        <input type="text" name="name" placeholder="Your Name" />
+                    </label>
+                    <label class="input w-full">
+                        <span class="label">Email</span>
+                        <input type="email" name="email" required placeholder="your@email.com" />
+                    </label>
+                    <label class="input w-full">
+                        <span class="label">Password</span>
+                        <input type="password" name="password" required placeholder="Min 8 characters" />
+                    </label>
+                    <label class="input w-full">
+                        <span class="label">Confirm Password</span>
+                        <input type="password" name="password_confirm" required placeholder="Repeat password" />
+                    </label>
+                    <button type="submit" class="btn btn-primary w-full">Create Account</button>
+                </form>
+                
+                <p class="text-center text-sm mt-4">
+                    Already have an account? <a href="/login" class="link">Login</a>
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+{{end}}
+
+
+===== /d/Dev/revenue_forge/templates/thanks.html =====
+{{define "title"}}Revenue Forge — Thank You{{end}}
+{{define "body"}}
+<div class="hero min-h-[50vh]">
+    <div class="hero-content text-center">
+        <div class="max-w-lg">
+            <h1 class="text-4xl font-bold mb-4">Intake Received</h1>
+            <p class="text-lg text-base-content/70 mb-4">
+                Your Revenue Forge intake has been received. The next step is review and preparation of your Asset-to-Offer Map.
+            </p>
+            <p class="text-sm text-base-content/50 mb-8">
+                You can track your submission status anytime from the dashboard.
+            </p>
+            <div class="flex gap-3 justify-center">
+                <a href="/dashboard" class="btn btn-primary">View My Submissions</a>
+                <a href="/" class="btn btn-ghost">Back to Home</a>
+            </div>
+        </div>
+    </div>
+</div>
+{{end}}
+
+

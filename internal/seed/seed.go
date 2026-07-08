@@ -14,12 +14,9 @@ func RegisterCommand(app *pocketbase.PocketBase) {
 		Use:   "seed",
 		Short: "Create sample projects for testing",
 		Run: func(cmd *cobra.Command, args []string) {
-			app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-				if err := createSeedProjects(e.App); err != nil {
-					log.Printf("seed error: %v", err)
-				}
-				return nil
-			})
+			if err := createSeedProjects(app); err != nil {
+				log.Fatalf("seed error: %v", err)
+			}
 		},
 	})
 }
@@ -128,6 +125,48 @@ func createSeedProjects(app core.App) error {
 			"urgency":                 "test_soon",
 			"status":                  "new",
 		},
+		{
+			"prospect_name":           "Marcus Thompson",
+			"prospect_email":          "marcus@example.com",
+			"project_title":           "Sparkle Mobile Auto Detailing",
+			"asset_description":       "Mobile auto detailing service serving the greater Austin area. Full interior and exterior detailing with steam cleaning, ceramic coatings, and paint correction. Currently a solo operator with a fully equipped cargo van. Can handle 2-3 cars per day.",
+			"asset_type":              "mobile_service",
+			"asset_origin":            "Worked 6 years at dealerships and independent shops. Got tired of splitting revenue with shop owners. Bought a used cargo van and equipment 8 months ago and went independent.",
+			"who_might_care":          "Busy professionals in Austin suburbs, luxury car owners, car dealerships needing pre-sale detailing, real estate agents preparing client vehicles, Uber/Lyft drivers maintaining their cars",
+			"service_area":            "30 mile radius around Austin, TX. Primarily serve Northwest Austin, Cedar Park, Round Rock, and Lakeway. Will travel further for fleet contracts.",
+			"equipment_overhead":      "Cargo van ($18k used), pressure washer ($800), steam cleaner ($1,200), dual-action polisher ($300), detailing chemicals ($200/mo supplies), water tank and pump system ($600), insurance ($450/mo), fuel ($500/mo), microfiber towels and pads ($100/mo)",
+			"licenses_certifications": "Austin business license, IDA (International Detailing Association) certified, general liability insurance ($1M), garagekeeper's insurance",
+			"current_audience":        "75 Google reviews (4.8 rating), 400 Instagram followers with before/after content, member of local Chamber of Commerce, know 3 real estate agents who refer, 2 car dealerships as steady clients",
+			"existing_proof":          "Serving 15-20 clients per week. $4,500 average monthly revenue. 80% repeat customers. Before/after photos that consistently get shared. 2 dealership accounts ($1,200/mo each).",
+			"current_blockers":        "Maxed out on time as a solo operator. Need to hire help but unsure how to price to cover employee costs. Want to add ceramic coating as premium upsell but need certification training. Not sure which neighborhoods to focus marketing on.",
+			"previous_attempts":       "Ran Facebook ads ($300, got 8 bookings). Tried Yelp (1 lead, not worth the cost). Offerred referral discount to current clients (worked great, 30% of new clients from referrals). Printed flyers in neighborhoods (waste of time).",
+			"time_available":          "5-10",
+			"preferred_revenue_model": "local_service_contract",
+			"urgency":                 "test_soon",
+			"status":                  "new",
+			"business_stream":         "local_service",
+		},
+		{
+			"prospect_name":           "Nina Patel",
+			"prospect_email":          "nina@example.com",
+			"project_title":           "Resin & Wood Custom Coffee Tables",
+			"asset_description":       "Handcrafted coffee tables combining live-edge wood slabs with colored epoxy resin pours. Each table is made to order with customer's choice of wood species (walnut, maple, oak, pecan) and resin color from 10 options. Tables range from 36-60 inches. Production time is 2 weeks per table.",
+			"asset_type":              "handmade_goods",
+			"asset_origin":            "Started as a pandemic hobby making a table for my own apartment. Friends and family saw it and started requesting tables. Sold 8 through word of mouth at $800-1400 each.",
+			"who_might_care":          "Homeowners furnishing new homes, interior designers sourcing statement pieces, boutique furniture stores, high-end Airbnb hosts wanting unique pieces, corporate offices decorating lobbies",
+			"cogs_suppliers":          "Wood slabs: Austin Hardwoods ($60-120/slab depending on species and size). Epoxy resin: TotalBoat ($45/gallon, 2-3 gallons per table). Powder pigments ($15/color). Steel legs: local metal fabricator ($40-60/set). Sandpaper and finishing supplies ($20/table). Total materials per table: $250-400.",
+			"manufacturing_process":   "1. Select and inspect wood slab (1 hr). 2. Build melamine mold with caulk seals (2 hrs). 3. First resin pour: clear seal coat (1 hr, cure 24 hrs). 4. Second resin pour: colored layer (1 hr, cure 48 hrs). 5. Demold, flatten with router sled (3 hrs). 6. Sand through 7 grits (3 hrs). 7. Apply finish - Rubio Monocoat (1 hr, cure 24 hrs). 8. Attach steel legs (1 hr). 9. Final inspection and photos (1 hr). Total labor: ~14 hours. Calendar time: ~2 weeks. Can produce 3 tables in parallel.",
+			"equipment_overhead":      "Garage workshop: router and router sled ($400), random orbital sander ($150), table saw ($600), clamps ($200), PPE and respirator ($150), moisture meter ($50), heat gun ($30). Ongoing: sandpaper ($50/mo), finish ($40/mo), propane for garage heat ($80/mo winter), electricity ($60/mo)",
+			"current_audience":        "950 Instagram followers in home decor/DIY niche. 200 Pinterest monthly views. Email list of 80 past inquiries. Etsy shop with 3 sales. Local craft market booth 1x/month.",
+			"existing_proof":          "8 tables sold at $800-1400 each. 4 people on waitlist. Instagram reels of the pour process get 2k-15k views. 2 local interior designers have expressed interest in wholesale. Etsy reviews are 5-star with photos.",
+			"current_blockers":        "Can't produce fast enough to justify higher ad spend. Unsure how to price for wholesale vs D2C. Shipping large tables is expensive and risky. Need better packaging for safe transit. Don't have enough product photos or lifestyle shots. Working out of a garage, not scalable.",
+			"previous_attempts":       "Posted on Facebook Marketplace (sold 1). Opened Etsy shop (sold 3, but fees ate into margin). Did local craft market (sold 2, made $1800, great exposure). Sent cold emails to 5 interior designers (2 responded, 1 wanted to collaborate). Instagram posts get good engagement but few direct sales.",
+			"time_available":          "3-5",
+			"preferred_revenue_model": "retail_d2c",
+			"urgency":                 "test_soon",
+			"status":                  "new",
+			"business_stream":         "physical_product",
+		},
 	}
 
 	collection, err := app.FindCollectionByNameOrId("projects")
@@ -140,6 +179,9 @@ func createSeedProjects(app core.App) error {
 		record := core.NewRecord(collection)
 		for k, v := range p {
 			record.Set(k, v)
+		}
+		if p["title"] == nil {
+			record.Set("title", p["project_title"])
 		}
 		if err := app.Save(record); err != nil {
 			log.Printf("failed to create seed project %s: %v", p["project_title"], err)
